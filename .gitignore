@@ -104,3 +104,7 @@ unified_revenue_platform/ziEypCDy
 outputs/
 usaspending_analysis/outputs/
 
+
+# Manuscript drafts: keep off GitHub
+b2b_survival_analysis/paper/manuscript.md
+unified_revenue_platform/Cogent_manuscript.md
