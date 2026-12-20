@@ -45,7 +45,7 @@ Battle-tested: hardened against 60 field-filed issues from production deployment
 |--------|---------|
 | **`Pin` / `apply_pins`** | Aggregate pins — "this territory carries exactly $2.6M across all cascades" — leaf or manager, base or hedged basis, scoped, with freeze/exclude protection. Order-independent, protection-aware, depth-canonical; zero-row pins skippable (`on_missing`); cross-pin envelope overshoots surfaced per (parent, combo) and resolvable (`on_overshoot='scale_pins'`); same-node overlapping pins detected before applying (`on_conflict`, incl. `'narrower_wins'`) |
 | **`redistribute` / `concentrate`** | Move one node's scoped quota out to siblings (proportional/equal/weighted) — or collapse many siblings onto one — reshaping every depth, parents conserved, bystanders verified untouched |
-| **`reallocate` / `resplit_by_metric`** | Partial-fraction multi-source moves with explicit splits ("75% of these reps, 60/40 to those two") and metric-proportional re-splits of a team's children ("re-split Migration by dc_seats") |
+| **`reallocate` / `resplit_by_metric`** | Partial-fraction multi-source moves with explicit splits ("75% of these reps, 60/40 to those two") and metric-proportional re-splits of a team's children ("re-split Migration by onprem_seats") |
 | **`transfer`** | Exact-dollar, cell-matched moves between any two nodes (cross-parent fine): every sales-type × product cell conserved across the pair, ancestor chains adjusted, `to_total=` for post-move targets |
 | **`fit_constraints`** | Several overlapping totals on one node at once (sales-type rows + a product-group cut) solved by IPF, applied through the pin engine, with loud per-constraint infeasibility |
 | **`enforce_identities`** | `reconcile()`'s fixing twin: force every parent-child identity top-down — pins held, free rows stretched, overshooting pins scaled down by policy |
@@ -69,11 +69,11 @@ Battle-tested: hardened against 60 field-filed issues from production deployment
 
 ### What's New in v0.46.0 — two cuts, one node, both exact ([#69](https://github.com/shreyasrkarwa/Analytics/issues/69))
 
-Sales-type totals and a DC-product-group total constrain two different cuts of the same rep's cell matrix — expressible only one at a time before (and since v0.41.0, raw overlapping pins refuse loudly rather than letting the second silently break the first). `fit_constraints(q, 'EAST2_1', [...])` solves both jointly by iterative proportional fitting — the filer's own instinct, and the right tool: their exact numbers converge in 7 sweeps, moving DC↔Cloud *within* each sales type while every row total holds. The fitted cells apply through `apply_pins` (all pin-engine guarantees inherited; single-cut fit is bit-identical to a plain scoped pin — pinned by test), and contradictory cuts raise with a per-constraint achieved-vs-requested residual table. This closes the #62–#69 wave.
+Sales-type totals and a OnPrem-product-group total constrain two different cuts of the same rep's cell matrix — expressible only one at a time before (and since v0.41.0, raw overlapping pins refuse loudly rather than letting the second silently break the first). `fit_constraints(q, 'EAST_T1', [...])` solves both jointly by iterative proportional fitting — the filer's own instinct, and the right tool: their exact numbers converge in 7 sweeps, moving OnPrem↔Cloud *within* each sales type while every row total holds. The fitted cells apply through `apply_pins` (all pin-engine guarantees inherited; single-cut fit is bit-identical to a plain scoped pin — pinned by test), and contradictory cuts raise with a per-constraint achieved-vs-requested residual table. This closes the #62–#69 wave.
 
 ### What's New in v0.45.0 — move the money without leaving the cell ([#68](https://github.com/shreyasrkarwa/Analytics/issues/68))
 
-"Move $250K of DC business from rep A to rep B" has a constraint the move family couldn't express: the money must stay in the same sales-type × product cell on both sides (receipts: `reallocate` landed a DC-heavy draw in the recipient's Cloud-heavy mix — the pair's DC total leaked $67K). `transfer(q, src, dst, amount=250_000, scope={'base_product_r4f': DC_PRODUCTS})` is the missing fourth primitive: draws proportionally across src's eligible cells, lands the *identical per-cell amount* on dst, adjusts both ancestor chains (net zero at shared ancestors — cross-parent moves just work), and re-derives every touched row's hedged value from its own ratio. `to_total=` takes the post-move number stakeholders actually hand over; negative amounts reverse. Not pin sugar, deliberately — pins let siblings absorb, transfers must not. `reconcile()` clean by construction, anchored by a hand-built-algebra equivalence test.
+"Move $250K of OnPrem business from rep A to rep B" has a constraint the move family couldn't express: the money must stay in the same sales-type × product cell on both sides (receipts: `reallocate` landed a OnPrem-heavy draw in the recipient's Cloud-heavy mix — the pair's OnPrem total leaked $67K). `transfer(q, src, dst, amount=250_000, scope={'product_line': ONPREM_PRODUCTS})` is the missing fourth primitive: draws proportionally across src's eligible cells, lands the *identical per-cell amount* on dst, adjusts both ancestor chains (net zero at shared ancestors — cross-parent moves just work), and re-derives every touched row's hedged value from its own ratio. `to_total=` takes the post-move number stakeholders actually hand over; negative amounts reverse. Not pin sugar, deliberately — pins let siblings absorb, transfers must not. `reconcile()` clean by construction, anchored by a hand-built-algebra equivalence test.
 
 ### What's New in v0.44.0 — can these pins possibly fit? ([#65](https://github.com/shreyasrkarwa/Analytics/issues/65))
 
@@ -81,7 +81,7 @@ Sales-type totals and a DC-product-group total constrain two different cuts of t
 
 ### What's New in v0.43.0 — zero metric ≠ new hire ([#66](https://github.com/shreyasrkarwa/Analytics/issues/66))
 
-The filed claim — target money silently disappearing on zero-metric sibling sets — is disproven with receipts: such sets equal-split, depth-0 equals Σ targets to the penny, `reconcile()` is clean (pinned as tests). What the review found instead is worse: the brand-new-IC carve-out classified any zero-metric leaf as a "new hire" and granted it a full equal share — a rep with zero dc_seats out-earned reps *with* seats, and in `cascade_levels` a zero-metric *team* took half a region (500/500 where the data said 1M/0). Now: `new_ic_rule='none'` turns the carve-out off, `cascade_levels` defaults non-final transitions to `'none'` (teams aren't new hires — breaking, deliberately), `on_zero_metric='equal'|'error'|'fallback'` with a `metric_fallback=[...]` chain replaces the hand-written SQL COALESCE, and every fallback/carve-out engagement lands in `combo_report` (`zero_metric_parents`, `zero_metric_fallbacks`, `carveout_nodes`) — the allocation basis is never invisible again.
+The filed claim — target money silently disappearing on zero-metric sibling sets — is disproven with receipts: such sets equal-split, depth-0 equals Σ targets to the penny, `reconcile()` is clean (pinned as tests). What the review found instead is worse: the brand-new-IC carve-out classified any zero-metric leaf as a "new hire" and granted it a full equal share — a rep with zero onprem_seats out-earned reps *with* seats, and in `cascade_levels` a zero-metric *team* took half a region (500/500 where the data said 1M/0). Now: `new_ic_rule='none'` turns the carve-out off, `cascade_levels` defaults non-final transitions to `'none'` (teams aren't new hires — breaking, deliberately), `on_zero_metric='equal'|'error'|'fallback'` with a `metric_fallback=[...]` chain replaces the hand-written SQL COALESCE, and every fallback/carve-out engagement lands in `combo_report` (`zero_metric_parents`, `zero_metric_fallbacks`, `carveout_nodes`) — the allocation basis is never invisible again.
 
 ### What's New in v0.42.0 — the fast path with the traps removed ([#64](https://github.com/shreyasrkarwa/Analytics/issues/64))
 
@@ -93,7 +93,7 @@ Two pins touching the same rows — a grand total plus scoped pins on one rep �
 
 ### What's New in v0.40.0 — the ratio a zero can't give you ([#67](https://github.com/shreyasrkarwa/Analytics/issues/67), [#62](https://github.com/shreyasrkarwa/Analytics/issues/62))
 
-Pinning money onto a zeroed slice (a no-dc-seats rep's Migration row) used to set `base = cascaded` — the row had no ratio to preserve, the code silently used 1.0, and `anchor='leaves'` then rebuilt the team from the poisoned base: an error three levels from its cause. Now zero-baseline rows *derive* their ratio — from `apply_pins(..., hedge=)` when given (float / `{depth: cum}` / `HedgeByDepth`, resolved like `reconcile`), else from same-parent siblings, else same-depth rows — with one warning when such a row actually receives money. The fix sits at the single choke point under `apply_pins` / `enforce_identities` / `resplit_by_metric`, so every helper inherits it. And #62's claim that grand-total pins re-partition a node to a stale baseline shape: disproven with receipts — allocation is `row × (total / current_total)`, the uniform mix-preserving multiplier, and always was; the observed drift is overlapping-pin composition (#63, next). Now pinned as a regression test.
+Pinning money onto a zeroed slice (a no-onprem-seats rep's Migration row) used to set `base = cascaded` — the row had no ratio to preserve, the code silently used 1.0, and `anchor='leaves'` then rebuilt the team from the poisoned base: an error three levels from its cause. Now zero-baseline rows *derive* their ratio — from `apply_pins(..., hedge=)` when given (float / `{depth: cum}` / `HedgeByDepth`, resolved like `reconcile`), else from same-parent siblings, else same-depth rows — with one warning when such a row actually receives money. The fix sits at the single choke point under `apply_pins` / `enforce_identities` / `resplit_by_metric`, so every helper inherits it. And #62's claim that grand-total pins re-partition a node to a stale baseline shape: disproven with receipts — allocation is `row × (total / current_total)`, the uniform mix-preserving multiplier, and always was; the observed drift is overlapping-pin composition (#63, next). Now pinned as a regression test.
 
 ### What's New in v0.39.0 — the audit, to the penny ([#60](https://github.com/shreyasrkarwa/Analytics/issues/60))
 
@@ -113,11 +113,11 @@ Honest changelog first: v0.35.0's `scale_pins` was per-combo and one-directional
 # "cut 75% of these reps' Cloud quota, move it 60/40 to those two"
 edited, report = reallocate(quotas_long, sources=['DACH3_r1', 'DACH3_r2'], fraction=0.75,
                             weights={'r_a': 0.6, 'r_b': 0.4},
-                            scope={'base_product_r4f': 'Cloud'})
+                            scope={'product_line': 'Cloud'})
 
-# "re-split this team's Migration by dc_seats"
-edited, report = resplit_by_metric(quotas_long, 'CENTRAL6-MIGRATION', 'dc_seats',
-                                   scope={'st1_sales_type': 'Migration'})
+# "re-split this team's Migration by onprem_seats"
+edited, report = resplit_by_metric(quotas_long, 'CENTRAL6-MIGRATION', 'onprem_seats',
+                                   scope={'sales_motion': 'Migration'})
 ```
 
 Both are thin sugar over the pin engine — pinned equivalent to their hand-built compositions, parent-conserving, `reconcile()`-clean, freeze-aware, with the family's roles/`exact` reports. `redistribute(x)` is now provably `reallocate([x], fraction=1.0)`. One deliberate semantic: `resplit_by_metric` ignores `is_pinned` on the children (a re-split is an overwrite — `freeze_nodes` is the opt-out). The per-(product×quarter×sales_type) scaling loops in §3b/§3c/§3d each collapse to a call.
@@ -132,7 +132,7 @@ The level-by-level driver was computing `weights_long`, `combo_report` and `id_m
 
 ### What's New in v0.33.0 — callables see the whole cascade identity ([#51](https://github.com/shreyasrkarwa/Analytics/issues/51), [#52](https://github.com/shreyasrkarwa/Analytics/issues/52), [#53](https://github.com/shreyasrkarwa/Analytics/issues/53))
 
-The nastiest bug of this cycle, confirmed and fixed: `metrics`/`gate_metrics` callables only ever saw the group keys, so per-sub-target routing ("Migration → dc_seats") silently fell through to the wrong branch — plausible-looking, money-wrong output. Callables are now evaluated **per target row** with `{**group_keys, **sub_target_columns}` (hierarchies still built once per combination; `None` still falls through; errors still skip combos atomically), and `cascade_levels` threads the root key so transitions see the full identity too. That makes #53's ask the already-documented one-liner — `metrics=lambda g: BY_TYPE.get(g['st1_sales_type'])` — pinned equivalent to manual split-and-concat. `weights_long` records gain sub-target tags when slates vary, and `combo_report` says `weights_source='mixed'` when a policy partially decides. And #52 (alleged upper-casing): disproven — the package never case-normalizes; values arrive verbatim, now guaranteed in the docs and pinned by a mixed-case test.
+The nastiest bug of this cycle, confirmed and fixed: `metrics`/`gate_metrics` callables only ever saw the group keys, so per-sub-target routing ("Migration → onprem_seats") silently fell through to the wrong branch — plausible-looking, money-wrong output. Callables are now evaluated **per target row** with `{**group_keys, **sub_target_columns}` (hierarchies still built once per combination; `None` still falls through; errors still skip combos atomically), and `cascade_levels` threads the root key so transitions see the full identity too. That makes #53's ask the already-documented one-liner — `metrics=lambda g: BY_TYPE.get(g['sales_motion'])` — pinned equivalent to manual split-and-concat. `weights_long` records gain sub-target tags when slates vary, and `combo_report` says `weights_source='mixed'` when a policy partially decides. And #52 (alleged upper-casing): disproven — the package never case-normalizes; values arrive verbatim, now guaranteed in the docs and pinned by a mixed-case test.
 
 ### What's New in v0.32.0 — pipeline health, finally batch-native ([#15](https://github.com/shreyasrkarwa/Analytics/issues/15))
 
@@ -149,7 +149,7 @@ Per cascade, `adjust_many` rebuilds the graph + quota dict from the frame (pipel
 
 ### What's New in v0.31.1 — the family gate-bridge, as a recipe ([#27](https://github.com/shreyasrkarwa/Analytics/issues/27))
 
-The Cloud↔DC entitlement bridge is deliberately a *recipe*, not an API (see Recipes below): the edition map is catalog knowledge that changes with your product line, and whether multi-counterpart entitlement sums or maxes is your call — the same reasoning that kept `grain`/`dedup_key` out in v0.19.1. The generic halves the package owns (per-combination conditional gates, gate modes, gating reports) already compose with a 6-line pandas bridge, now documented and pinned by a regression test so it can't rot.
+The Cloud↔OnPrem entitlement bridge is deliberately a *recipe*, not an API (see Recipes below): the edition map is catalog knowledge that changes with your product line, and whether multi-counterpart entitlement sums or maxes is your call — the same reasoning that kept `grain`/`dedup_key` out in v0.19.1. The generic halves the package owns (per-combination conditional gates, gate modes, gating reports) already compose with a 6-line pandas bridge, now documented and pinned by a regression test so it can't rot.
 
 ### What's New in v0.31.0 — every sanitized id maps back, everywhere ([#18](https://github.com/shreyasrkarwa/Analytics/issues/18))
 
@@ -183,10 +183,10 @@ Every `cascade_many` output now carries `attrs['combo_report']` — one record p
 Consumers kept hand-rolling ~30-line rollups to see *why* a node got its quota. Now:
 
 ```python
-out = rollup_metrics(quotas_long, ['knowledge_workers', 'cloud_seats'])   # <metric>_subtree per node
+out = rollup_metrics(quotas_long, ['employee_count', 'cloud_seats'])   # <metric>_subtree per node
 out['coverage'] = out['pipeline_subtree'] / out['base_quota']              # #17's use case, one line
 
-quotas, _ = cascade_many(..., metadata_cols=['knowledge_workers'], attach_metrics=True)  # #49's flag
+quotas, _ = cascade_many(..., metadata_cols=['employee_count'], attach_metrics=True)  # #49's flag
 ```
 
 Aggregation runs over descendant *leaves* (so `agg='mean'`/`'max'` are leaf aggregates, never means of means), each cascade is isolated via the `cascade_row_keys` stamp, carried columns stay leaf-grain, and wrong keys raise (the #40 guard) instead of corrupting. Bonus fix the guard caught: `cascade_levels` outputs now inherit root key columns at every depth and carry the stamp, so rollups (and pins) work on them without `row_keys`.
@@ -205,7 +205,7 @@ In a batch run some (node, scope) combinations legitimately have no rows — a p
 
 ```python
 edited, report = concentrate(quotas_long, 'CENTRAL6-MIGRATION',
-                             scope={'st1_sales_type': 'Migration'})
+                             scope={'sales_motion': 'Migration'})
 # or collapse only some siblings:
 edited, report = concentrate(quotas_long, 'CENTRAL6-MIGRATION', from_nodes=['C1', 'C2'], ...)
 ```
@@ -217,10 +217,10 @@ Same construction as `redistribute` — thin sugar that writes the pins (destina
 "MM_AMER_EAST gets zero Migration; move it to CENTRAL/WEST proportionally" is now one call:
 
 ```python
-edited, report = redistribute(quotas_long, 'EAST', scope={'st1_sales_type': 'Migration'})
+edited, report = redistribute(quotas_long, 'EAST', scope={'sales_motion': 'Migration'})
 # custom split:
 edited, report = redistribute(quotas_long, 'EAST', weights={'CENTRAL': .7, 'WEST': .3},
-                              scope={'st1_sales_type': 'Migration'})
+                              scope={'sales_motion': 'Migration'})
 ```
 
 It's thin sugar over `apply_pins` — it writes the pins for you (source → $0, destinations → baseline + share × source), so everything the pin engine guarantees comes along: the source subtree zeroes and destination subtrees grow *at every depth*, parents conserve, each row's hedged value re-derives from its own hedge ratio, other scopes stay untouched, frozen nodes never move. `weights=` takes `'proportional'` (default), `'equal'`, or a dict; recipients must be siblings (cross-parent moves are `route_targets`' job — the error says so). The returned report tags every involved node source/destination/bystander with an `exact` flag — bystanders are *verified* to land back at baseline to the cent, not assumed. The scoped-region-Pins workaround still works; this just spells it.
@@ -255,7 +255,7 @@ The rescale is now protection-aware: descendants pinned by another pin, frozen, 
 
 ### What's New in v0.19.2 — carrying metric values into quotas_long_df ([issue #16](https://github.com/shreyasrkarwa/Analytics/issues/16))
 
-No new code — new clarity. The capability #16 requested (`carry_metric_cols`) has existed since v0.8.0 under a name that hid it: **`metadata_cols` carries ANY hierarchy column onto leaf rows, metric values included.** List `knowledge_workers` in `metadata_cols` and every leaf row of quotas_long_df carries its value — even while that same column drives the cascade via an explicit `MetricSpec` (carried columns are excluded from *auto* ingestion only; cascade numbers are identical either way, now pinned by test). No re-join against the source frame needed.
+No new code — new clarity. The capability #16 requested (`carry_metric_cols`) has existed since v0.8.0 under a name that hid it: **`metadata_cols` carries ANY hierarchy column onto leaf rows, metric values included.** List `employee_count` in `metadata_cols` and every leaf row of quotas_long_df carries its value — even while that same column drives the cascade via an explicit `MetricSpec` (carried columns are excluded from *auto* ingestion only; cascade numbers are identical either way, now pinned by test). No re-join against the source frame needed.
 
 The related footgun is **key identity**: hierarchy leaves are identified by the deepest taxonomy column (plus group_keys present in `hierarchy_df`); cascade rows are identified by group_keys + sub-target columns. Columns that live only in the target frame (a sales type, a fiscal quarter) are not valid join keys for leaf-grain data — joining on them KeyErrors. Documented in `cascade_many`.
 
@@ -268,13 +268,13 @@ Metric columns must be at **leaf grain** — an account- or region-level value r
 `cascade_many`'s `metrics=` now accepts a callable evaluated per combination — fix some groups' slates verbatim while others use suggested weights, in one call:
 
 ```python
-DC_ONLY = [MetricSpec('dc_seats', direction='proportional', weight=1.0)]
+ONPREM_ONLY = [MetricSpec('onprem_seats', direction='proportional', weight=1.0)]
 quotas, weights = cascade_many(
-    hierarchy_df, target_df, group_keys=['st1_sales_type', 'regional'], ...,
-    metrics=lambda g: DC_ONLY if g['st1_sales_type'] == 'Migration' else None,
+    hierarchy_df, target_df, group_keys=['sales_motion', 'regional'], ...,
+    metrics=lambda g: ONPREM_ONLY if g['sales_motion'] == 'Migration' else None,
     suggest_config=dict(target_column=..., candidate_metrics=[...]),
     weights_mode='per_group',
-)   # Migration: guaranteed pure DC-seat share · everything else: suggested
+)   # Migration: guaranteed pure OnPrem-seat share · everything else: suggested
 ```
 
 `None` without a `suggest_config` falls to the legacy path; bad policies flow through `on_error`; `weights_long` shows what each combination actually used; equivalence with the two-call workaround is pinned by test. (For single cascades nothing changed — fixed specs were always honored verbatim; see v0.17.0.)
@@ -285,17 +285,17 @@ Docs release. When you pin children (`new_ic_overrides`), the remainder flows to
 
 ### What's New in v0.18.0 — level-by-level cascading ([issue #30](https://github.com/shreyasrkarwa/Analytics/issues/30))
 
-When each level needs different behavior — split regions by knowledge workers but territories by seats, hedge only the front line, pin at one level — `cascade_levels` chains one-level cascades with per-transition kwargs, threading each level's base output into the next level's targets:
+When each level needs different behavior — split regions by employees but territories by seats, hedge only the front line, pin at one level — `cascade_levels` chains one-level cascades with per-transition kwargs, threading each level's base output into the next level's targets:
 
 ```python
 result = cascade_levels(
     hierarchy_df, regional_targets,
-    taxonomy=['regional', 'node_3_region', 'node_4_team', 'node_5_rep_no'],
+    taxonomy=['regional', 'l3_region', 'l4_team', 'l5_rep_id'],
     target_col='nn_acv_target',
     level_kwargs=[
         dict(metrics=KW_SPECS),                                  # d0 -> d1
         dict(metrics=KW_SPECS, hedge_multiplier=1.05),           # d1 -> d2
-        dict(metrics=SEAT_SPECS, gate_metrics=DC_GATE),          # d2 -> d3
+        dict(metrics=SEAT_SPECS, gate_metrics=ONPREM_GATE),          # d2 -> d3
     ])
 ```
 
@@ -303,7 +303,7 @@ Base conservation holds per parent at every level, each transition hedges only i
 
 ### What's New in v0.17.0 — the proportional-split front door ([issue #34](https://github.com/shreyasrkarwa/Analytics/issues/34))
 
-Deterministic capacity-based allocation now has a named entry point: `cascader.cascade_proportional(root, target, metric='dc_seats')` — "this team holds 30% of the DC seats → 30% of the quota," no correlation, no target column, any slice size. Blends: `metrics={'dc_seats': 1.0, 'cloud_seats': 0.5}`. All cascade options (gates, `HedgeByDepth`, pins…) pass through. To be clear about what this is: sugar over the behavior that was always the default — fixed-weight `MetricSpec`s are used as-is, and `suggest_weights` has never been a required stage. See "Deterministic proportional splits" under Key Concepts.
+Deterministic capacity-based allocation now has a named entry point: `cascader.cascade_proportional(root, target, metric='onprem_seats')` — "this team holds 30% of the OnPrem seats → 30% of the quota," no correlation, no target column, any slice size. Blends: `metrics={'onprem_seats': 1.0, 'cloud_seats': 0.5}`. All cascade options (gates, `HedgeByDepth`, pins…) pass through. To be clear about what this is: sugar over the behavior that was always the default — fixed-weight `MetricSpec`s are used as-is, and `suggest_weights` has never been a required stage. See "Deterministic proportional splits" under Key Concepts.
 
 ### What's New in v0.16.0 — pin exact totals across cascades ([#22](https://github.com/shreyasrkarwa/Analytics/issues/22) · [#31](https://github.com/shreyasrkarwa/Analytics/issues/31) · [#24](https://github.com/shreyasrkarwa/Analytics/issues/24))
 
@@ -316,9 +316,9 @@ edited, feasibility = apply_pins(
     quotas_long,
     pins=[Pin('AMER_EAST_East1_4', 2_600_000),           # leaf, total across combos
           Pin('LATAM', 10_500_000),                       # manager subtree total
-          Pin('UKI1_1', 400_000, scope={'fiscal_quarter': 1},
-              exclude=['UKI1_3'])],                       # Q1 only, protect UKI1_3
-    freeze_nodes=['East1_1'],                             # never absorbs, never changes
+          Pin('NORTH_T1', 400_000, scope={'fiscal_quarter': 1},
+              exclude=['NORTH_T3'])],                       # Q1 only, protect NORTH_T3
+    freeze_nodes=['East1-T1'],                             # never absorbs, never changes
 )
 ```
 
@@ -326,15 +326,15 @@ The pinned node keeps its baseline mix across combos; siblings absorb each casca
 
 ### What's New in v0.15.0 — conditional gating per combination ([issue #14](https://github.com/shreyasrkarwa/Analytics/issues/14))
 
-`cascade_many`'s `gate_metrics` now accepts a callable evaluated per combination with its group-key dict — so a DC-seat gate can apply to Migration only, never Expansion, in one call:
+`cascade_many`'s `gate_metrics` now accepts a callable evaluated per combination with its group-key dict — so a OnPrem-seat gate can apply to Migration only, never Expansion, in one call:
 
 ```python
-DC_GATE = [MetricSpec('dc_seats', columns=['dc_seats'])]
+ONPREM_GATE = [MetricSpec('onprem_seats', columns=['onprem_seats'])]
 quotas, weights = cascade_many(
-    hierarchy_df, target_df, group_keys=['st1_sales_type', 'regional'], ...,
-    gate_metrics=lambda g: DC_GATE if g['st1_sales_type'] == 'Migration' else None,
+    hierarchy_df, target_df, group_keys=['sales_motion', 'regional'], ...,
+    gate_metrics=lambda g: ONPREM_GATE if g['sales_motion'] == 'Migration' else None,
 )
-# mapping style: gate_metrics=lambda g: BY_TYPE.get(g['st1_sales_type'])
+# mapping style: gate_metrics=lambda g: BY_TYPE.get(g['sales_motion'])
 ```
 
 Exactly equivalent to the old split-and-concat workaround (pinned by test), with failing policies handled by the `on_error`/dropped-targets machinery. Also fixed: `attrs['dropped_targets']` is now stored as records so `pd.concat` on cascade outputs works again.
@@ -347,7 +347,7 @@ Targets with no matching hierarchy branch (Government + EMEA with no Government 
 quotas, weights, dropped = cascade_many(..., return_dropped=True)
 routed = route_targets(
     dropped, quotas,
-    recipients=['UKI1_2', 'UKI2_1', 'NORD1_3'],   # named Enterprise_EMEA reps
+    recipients=['NORTH_T2', 'NORTH_T4', 'SOUTH_T3'],   # named Enterprise_EMEA reps
     target_col='nn_acv_target',
     recipient_keys={'regional': 'Enterprise_EMEA'},
     split='base_quota',                            # proportional to capacity
@@ -402,7 +402,7 @@ Gates are no longer hardwired to "gated iff `value <= threshold`". `MetricSpec.g
 
 ### What's New in v0.8.0 — analysis-ready outputs ([issue #7](https://github.com/shreyasrkarwa/Analytics/issues/7))
 
-Exports now carry your source attributes — no more manual merges. Declare descriptive columns once (`from_dataframe(metadata_cols=['Rep_Name', 'Segment', 'Geo'])`; they're stored raw and never treated as signal), then emit them with `quotas_to_dataframe(metadata_cols=[...])`. Or skip storage entirely and left-join any frame onto the leaf rows: `quotas_to_dataframe(source_df=df, source_join_col='node_5_rep_no')` — the join is keyed on **original** ids via the new `hierarchy.id_map`, so it survives collision renames, and an `original_id` column appears automatically whenever a node was renamed. `cascade_many` accepts `metadata_cols=` too.
+Exports now carry your source attributes — no more manual merges. Declare descriptive columns once (`from_dataframe(metadata_cols=['Rep_Name', 'Segment', 'Geo'])`; they're stored raw and never treated as signal), then emit them with `quotas_to_dataframe(metadata_cols=[...])`. Or skip storage entirely and left-join any frame onto the leaf rows: `quotas_to_dataframe(source_df=df, source_join_col='l5_rep_id')` — the join is keyed on **original** ids via the new `hierarchy.id_map`, so it survives collision renames, and an `original_id` column appears automatically whenever a node was renamed. `cascade_many` accepts `metadata_cols=` too.
 
 ### What's New in v0.7.2 — one graph accessor, plus hierarchy helpers ([issue #5](https://github.com/shreyasrkarwa/Analytics/issues/5))
 
@@ -410,7 +410,7 @@ Exports now carry your source attributes — no more manual merges. Declare desc
 
 ### What's New in v0.7.1 — `MetricSpec` columns resolve intuitively ([issue #6](https://github.com/shreyasrkarwa/Analytics/issues/6))
 
-Specs returned by `suggest_weights` are now directly usable — no more `for s in suggested: s.columns = [s.name]`. Column resolution order: explicit `columns=` always wins → the `Q1_<name>…Q<lookback>_<name>` convention → **new**: the plain attribute named exactly `<name>` (so a spec called `knowledge_workers` finds your `knowledge_workers` column automatically). And if an active metric ends up with zero signal across the whole tree, `cascade_quota` warns and names the columns it tried — silent no-op metrics are gone. The full `name`/`columns` contract is documented on the `MetricSpec` dataclass.
+Specs returned by `suggest_weights` are now directly usable — no more `for s in suggested: s.columns = [s.name]`. Column resolution order: explicit `columns=` always wins → the `Q1_<name>…Q<lookback>_<name>` convention → **new**: the plain attribute named exactly `<name>` (so a spec called `employee_count` finds your `employee_count` column automatically). And if an active metric ends up with zero signal across the whole tree, `cascade_quota` warns and names the columns it tried — silent no-op metrics are gone. The full `name`/`columns` contract is documented on the `MetricSpec` dataclass.
 
 ### What's New in v0.7.0 — batch cascading with `cascade_many` ([issue #4](https://github.com/shreyasrkarwa/Analytics/issues/4))
 
@@ -422,12 +422,12 @@ from b2b_revenue_forecasting import cascade_many, MetricSpec
 quotas_long, weights_long = cascade_many(
     hierarchy_df,                     # taxonomy + metric columns, 1 row per rep
     target_df,                        # group keys + fiscal_quarter + target
-    group_keys=["st1_sales_type", "base_product_r4f", "regional"],
+    group_keys=["sales_motion", "product_line", "regional"],
     target_col="nn_acv_target",
-    taxonomy=["regional", "node_3_region", "node_4_team", "node_5_rep_no"],
-    metrics=[MetricSpec("knowledge_workers", direction="proportional",
-                        weight=1.0, columns=["knowledge_workers"])],
-    gate_metrics=[MetricSpec("dc_seats", columns=["dc_seats"])],
+    taxonomy=["regional", "l3_region", "l4_team", "l5_rep_id"],
+    metrics=[MetricSpec("employee_count", direction="proportional",
+                        weight=1.0, columns=["employee_count"])],
+    gate_metrics=[MetricSpec("onprem_seats", columns=["onprem_seats"])],
     hedge_multiplier=1.05,
 )
 # quotas_long: group keys + fiscal_quarter + node_id/depth/level +
@@ -460,7 +460,7 @@ h.validate()                              # explicit re-check, chainable
 
 ### What's New in v0.5.0 — no more stranded targets ([issue #12](https://github.com/shreyasrkarwa/Analytics/issues/12))
 
-Previously, when a gate zeroed an **entire subtree** (e.g., a Migration cascade where no rep in the whole slice had DC entitlement), the target for that slice was silently dropped — depth-0 held the target while depth 1+ summed short. v0.5.0 guarantees **the base (un-hedged) quota sums to the macro target at every depth**.
+Previously, when a gate zeroed an **entire subtree** (e.g., a Migration cascade where no rep in the whole slice had OnPrem entitlement), the target for that slice was silently dropped — depth-0 held the target while depth 1+ summed short. v0.5.0 guarantees **the base (un-hedged) quota sums to the macro target at every depth**.
 
 - **`gate_fallback` parameter on `cascade_quota`** controls what happens when every child of a funded node is gated:
   - `"redistribute"` *(default)* — a fully-gated subtree's share flows to its nearest non-gated siblings (gates still roll up as before); if the *entire* level — even the whole tree — is gated, the gate is relaxed at that level as a last resort so the target still reaches ICs. No silent target loss, ever.
@@ -476,7 +476,7 @@ quotas = cascader.cascade_quota(
     'Enterprise_AMER', 1_000_000.0,
     hedge_multiplier=1.05,
     metrics=forward_metrics,
-    gate_metrics=[MetricSpec('DC_Seats', columns=['DC_Seats'])],
+    gate_metrics=[MetricSpec('OnPrem_Seats', columns=['OnPrem_Seats'])],
     gate_fallback='redistribute',   # default — shown for clarity
 )
 # Base layer reconciles at EVERY depth, even with fully-gated teams:
@@ -504,7 +504,7 @@ Cascade on **historical** signals (past NetNewACV attainment, past cloud-seat ad
 historical_metrics = [
     MetricSpec('NetNewACV',  direction='proportional', weight=1.0, lookback=4),
     MetricSpec('CloudSeats', direction='proportional', weight=0.6, lookback=4),
-    MetricSpec('DCSeats',    direction='inverse',      weight=0.4, lookback=4),
+    MetricSpec('OnPremSeats',    direction='inverse',      weight=0.4, lookback=4),
 ]
 quotas = cascader.cascade_quota('Global_Corp', macro_target, metrics=historical_metrics)
 
@@ -521,8 +521,8 @@ Cascade on **forward-looking** signals (current installed seats, knowledge-worke
 forward_metrics = [
     MetricSpec('Current_Seats_ProductX',  direction='proportional', weight=1.0,
                columns=['Current_Seats_ProductX']),
-    MetricSpec('Knowledge_Workers_Count', direction='proportional', weight=0.7,
-               columns=['Knowledge_Workers_Count']),
+    MetricSpec('Employee_Count', direction='proportional', weight=0.7,
+               columns=['Employee_Count']),
     MetricSpec('LTM_ExpansionSpent',      direction='inverse',      weight=0.5,
                columns=['LTM_ExpansionSpent']),
 ]
@@ -573,21 +573,21 @@ Neither philosophy is "correct" — they answer different questions. The package
 
 ### Family / edition gate-bridge (issue #27)
 
-"A Migration DC-seat gate must let a Cloud edition inherit its DC counterpart's entitlement per rep." The mapping is yours; the gate is ours:
+"A Migration OnPrem-seat gate must let a Cloud edition inherit its OnPrem counterpart's entitlement per rep." The mapping is yours; the gate is ours:
 
 ```python
-FAMILY = {'Jira Cloud': ['Jira DC'],
-          'Teamwork Collection': ['Jira DC', 'Confluence DC']}   # multi-counterpart is fine
+FAMILY = {'ProductC Cloud': ['ProductC OnPrem'],
+          'Suite Bundle': ['ProductC OnPrem', 'ProductB OnPrem']}   # multi-counterpart is fine
 
-seats = hierarchy_df.set_index(['rep', 'product'])['dc_seats']
-hierarchy_df['family_dc_seats'] = hierarchy_df.apply(
+seats = hierarchy_df.set_index(['rep', 'product'])['onprem_seats']
+hierarchy_df['family_onprem_seats'] = hierarchy_df.apply(
     lambda r: sum(seats.get((r['rep'], cp), 0)        # sum vs max: YOUR catalog decision
                   for cp in FAMILY.get(r['product'], [])), axis=1)
 
 quotas, weights = cascade_many(
     hierarchy_df, targets, group_keys=['product'], ...,
-    gate_metrics=lambda g: ([MetricSpec('family_dc_seats',
-                                        columns=['family_dc_seats'],
+    gate_metrics=lambda g: ([MetricSpec('family_onprem_seats',
+                                        columns=['family_onprem_seats'],
                                         gate_threshold=1.0)]
                             if g['product'] in FAMILY else None))
 ```
@@ -653,7 +653,7 @@ quotas = cascader.cascade_quota('Global_Corp', 100_000_000.0,
 
 ### 3. Multi-Metric Cascading (v0.3+)
 
-For real B2B planning, the metric you're cascading (e.g., NetNewACV) is rarely the only signal that should drive its allocation. Cloud-seat counts predict more new ACV; on-prem (DC) seat counts predict less; high LTM expansion spend means the account is already saturated. The `MetricSpec` API lets you mix any number of these into a single cascade.
+For real B2B planning, the metric you're cascading (e.g., NetNewACV) is rarely the only signal that should drive its allocation. Cloud-seat counts predict more new ACV; on-prem (OnPrem) seat counts predict less; high LTM expansion spend means the account is already saturated. The `MetricSpec` API lets you mix any number of these into a single cascade.
 
 **Direction is always your call.** You declare whether each metric is `proportional` (more → more quota) or `inverse` (more → less quota) up front. The package surfaces correlations and warns when the data sign disagrees, but never overrides your domain knowledge.
 
@@ -664,7 +664,7 @@ from b2b_revenue_forecasting import MetricSpec
 metrics = [
     MetricSpec('NetNewACV',     direction='proportional', weight=1.0, lookback=4),
     MetricSpec('CloudSeats',    direction='proportional', weight=0.5, lookback=4),
-    MetricSpec('DCSeats',       direction='inverse',      weight=0.4, lookback=4),
+    MetricSpec('OnPremSeats',       direction='inverse',      weight=0.4, lookback=4),
     MetricSpec('ExpansionSpent',direction='inverse',      weight=0.7,
                columns=['LTM_ExpansionSpent']),  # single LTM column
 ]
@@ -689,7 +689,7 @@ suggestions, report = MetricSpec.suggest_weights(
     candidate_metrics=[
         {'name': 'CloudSeats',     'column': 'CloudSeats_4Q_sum',
          'direction': 'proportional', 'lookback': 4},
-        {'name': 'DCSeats',        'column': 'DCSeats_4Q_sum',
+        {'name': 'OnPremSeats',        'column': 'OnPremSeats_4Q_sum',
          'direction': 'inverse',      'lookback': 4},
         {'name': 'ExpansionSpent', 'column': 'LTM_ExpansionSpent',
          'columns': ['LTM_ExpansionSpent'],
@@ -844,8 +844,8 @@ Metric columns must be at **leaf grain**: one value describing that rep/territor
 The most common allocation — "split the target proportional to a metric" — needs no correlation and no `suggest_weights`. Fixed-weight `MetricSpec`s passed to `cascade_quota(metrics=...)` are used exactly as given; the suggester is an *optional* helper for when you want data-driven weight magnitudes. The one-liner (v0.17.0):
 
 ```python
-quotas = cascader.cascade_proportional('Enterprise_EMEA', 1_000_000, metric='dc_seats')
-# 30% of the DC seats -> 30% of the quota. Blend: metrics={'dc_seats': 1.0, 'cloud_seats': 0.5}
+quotas = cascader.cascade_proportional('Enterprise_EMEA', 1_000_000, metric='onprem_seats')
+# 30% of the OnPrem seats -> 30% of the quota. Blend: metrics={'onprem_seats': 1.0, 'cloud_seats': 0.5}
 ```
 
 Deterministic, explainable, and correct at any slice size — including the tiny n≤2 slices where correlation is undefined.

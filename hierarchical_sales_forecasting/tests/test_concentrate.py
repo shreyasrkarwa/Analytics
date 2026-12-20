@@ -195,26 +195,26 @@ def test_issue29_issue44_scenarios():
     print("TEST 6: #29 lone survivor gets FULL pool (no leak) · #44 "
           "hyphenated TEAM destination")
     print(SEPARATOR)
-    # #29: all Government-NORTH -> UKI2; hedged pool follows
+    # #29: all Government-NORTH -> NORTH2; hedged pool follows
     hdf = pd.DataFrame([
         dict(segment='Government', region='NORTH', team=t,
              rep=f'{t}_r{j}', kw=k)
-        for t, ks in [('UKI1', [100, 200]), ('UKI2', [150, 250]),
-                      ('UKI3', [300, 400])]
+        for t, ks in [('NORTH1', [100, 200]), ('NORTH2', [150, 250]),
+                      ('NORTH3', [300, 400])]
         for j, k in enumerate(ks)])
     targets = pd.DataFrame([dict(segment='Government', tgt=1_400_000.0)])
     q29, _ = cascade_many(hdf, targets, group_keys=['segment'],
                           target_col='tgt',
                           taxonomy=['region', 'team', 'rep'],
                           metrics=KW, hedge_multiplier=1.1)
-    e, rep = concentrate(q29, 'UKI2', scope={'segment': 'Government'})
+    e, rep = concentrate(q29, 'NORTH2', scope={'segment': 'Government'})
     g = e.set_index('node_id')
-    assert abs(g.loc['UKI2', 'base_quota'] - 1_400_000.0) < 0.05
-    assert (g.loc[['UKI1', 'UKI3', 'UKI1_r0', 'UKI3_r1'],
+    assert abs(g.loc['NORTH2', 'base_quota'] - 1_400_000.0) < 0.05
+    assert (g.loc[['NORTH1', 'NORTH3', 'NORTH1_r0', 'NORTH3_r1'],
                   'base_quota'] == 0).all()
     assert abs(g.loc['NORTH', 'base_quota'] - 1_400_000.0) < 0.05  # no leak
-    assert abs(g.loc['UKI2', 'cascaded_quota']
-               - g.loc['UKI2', 'base_quota'] * 1.1) < 0.5
+    assert abs(g.loc['NORTH2', 'cascaded_quota']
+               - g.loc['NORTH2', 'base_quota'] * 1.1) < 0.5
     assert rep['exact'].all()
     # #44: hyphenated TEAM id as destination -> subtree, reps carry it
     hdf2 = pd.DataFrame([

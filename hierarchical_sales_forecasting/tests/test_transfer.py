@@ -3,12 +3,12 @@ Tests for issue #68 — transfer(): cell-matched dollar moves.
 
 Covers:
   - the receipt that motivated it: reallocate does NOT cell-match
-    (DC-heavy draw lands in the recipient's Cloud-heavy mix; pair DC
+    (OnPrem-heavy draw lands in the recipient's Cloud-heavy mix; pair OnPrem
     total 300K -> 233K) — transfer conserves every matched cell
   - cross-parent move: src's chain drops, dst's chain rises, shared
     ancestor nets to zero; reconcile clean (hedged layer too)
   - to_total= form (exact post-move total); negative amount reverses
-  - scope with a LIST of values (DC_PRODUCTS-style); non-scoped cells
+  - scope with a LIST of values (ONPREM_PRODUCTS-style); non-scoped cells
     untouched
   - equivalence anchor vs a hand-built per-cell edit
   - guards: over-draw, unmatched cell, bad match_on, amount XOR
@@ -31,12 +31,12 @@ KW = [MetricSpec('kw', direction='proportional', weight=1.0,
 
 
 def _quotas():
-    """Two teams x two reps, DC/Cloud cells; r1 DC-heavy, r2
+    """Two teams x two reps, OnPrem/Cloud cells; r1 OnPrem-heavy, r2
     Cloud-heavy."""
     hdf = pd.DataFrame([dict(region='A', team=f'T{i//2+1}',
                              rep=f'r{i+1}', kw=100) for i in range(4)])
     targets = pd.DataFrame([dict(region='A', st=s, tgt=600_000.0)
-                            for s in ('DC', 'Cloud')])
+                            for s in ('OnPrem', 'Cloud')])
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         q, _ = cascade_many(hdf, targets, group_keys=['region'],
@@ -44,9 +44,9 @@ def _quotas():
                             taxonomy=['region', 'team', 'rep'],
                             metrics=KW, hedge_multiplier=1.1)
         e, _ = apply_pins(q, [
-            Pin('r1', 250_000.0, scope={'st': 'DC'}),
+            Pin('r1', 250_000.0, scope={'st': 'OnPrem'}),
             Pin('r1', 50_000.0, scope={'st': 'Cloud'}),
-            Pin('r2', 50_000.0, scope={'st': 'DC'}),
+            Pin('r2', 50_000.0, scope={'st': 'OnPrem'}),
             Pin('r2', 250_000.0, scope={'st': 'Cloud'})])
     return e
 
@@ -64,11 +64,11 @@ def test_cell_conservation_vs_reallocate():
         warnings.simplefilter('ignore')
         ra, _ = reallocate(e, sources='r1', fraction=1 / 3,
                            recipients=['r2'], weights={'r2': 1.0})
-    dc_ra = ra[(ra.node_id.isin(['r1', 'r2']))
-               & (ra.st == 'DC')]['base_quota'].sum()
-    assert dc_ra < 300_000.0 - 1_000        # the leak, documented
+    onprem_ra = ra[(ra.node_id.isin(['r1', 'r2']))
+               & (ra.st == 'OnPrem')]['base_quota'].sum()
+    assert onprem_ra < 300_000.0 - 1_000        # the leak, documented
     out, rep = transfer(e, 'r1', 'r3', amount=100_000.0)
-    for st in ('DC', 'Cloud'):
+    for st in ('OnPrem', 'Cloud'):
         p0 = e[(e.node_id.isin(['r1', 'r3']))
                & (e.st == st)]['base_quota'].sum()
         p1 = out[(out.node_id.isin(['r1', 'r3']))
@@ -80,7 +80,7 @@ def test_cell_conservation_vs_reallocate():
                - 400_000.0) < 0.5
     assert rep['exact'].all() and abs(rep['moved'].sum()
                                       - 100_000.0) < 0.05
-    print(f"  reallocate DC pair: {dc_ra:,.0f} (leaked); transfer: "
+    print(f"  reallocate OnPrem pair: {onprem_ra:,.0f} (leaked); transfer: "
           f"conserved both cells")
 
 
@@ -114,16 +114,16 @@ def test_forms_and_anchor():
     print(SEPARATOR)
     e = _quotas()
     out, rep = transfer(e, 'r1', 'r3', to_total=150_000.0,
-                        scope={'st': ['DC']})
+                        scope={'st': ['OnPrem']})
     ix = out.set_index(['node_id', 'st'])
-    assert abs(ix.loc[('r1', 'DC'), 'base_quota'] - 150_000.0) < 0.05
+    assert abs(ix.loc[('r1', 'OnPrem'), 'base_quota'] - 150_000.0) < 0.05
     assert abs(ix.loc[('r1', 'Cloud'), 'base_quota']
                - 50_000.0) < 0.05           # out of scope: untouched
     assert reconcile(out, hedge=1.1)['ok'].all()
     # hand-built: same move as direct cell algebra
     hand = e.copy()
     moved = 100_000.0
-    for st, cell in (('DC', 250_000.0), ('Cloud', 50_000.0)):
+    for st, cell in (('OnPrem', 250_000.0), ('Cloud', 50_000.0)):
         d = moved * cell / 300_000.0
         for node, sgn, chain in (('r1', -1, ['T1', 'A']),
                                  ('r3', +1, ['T2', 'A'])):

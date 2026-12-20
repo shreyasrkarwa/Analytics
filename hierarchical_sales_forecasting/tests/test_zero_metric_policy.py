@@ -28,8 +28,8 @@ from b2b_revenue_forecasting import (
 )
 
 SEPARATOR = "=" * 90
-DC = [MetricSpec('dc', direction='proportional', weight=1.0,
-                 columns=['dc'])]
+OnPrem = [MetricSpec('onprem', direction='proportional', weight=1.0,
+                 columns=['onprem'])]
 CL = [MetricSpec('cloud', direction='proportional', weight=1.0,
                  columns=['cloud'])]
 
@@ -81,7 +81,7 @@ def test_carveout_off_switch():
           "carve-out; 'none' fixes it")
     print(SEPARATOR)
     hdf = pd.DataFrame([dict(region='NA', team='T', rep=f'r{i+1}',
-                             dc=[100, 300, 0, 50][i])
+                             onprem=[100, 300, 0, 50][i])
                         for i in range(4)])
     t = pd.DataFrame([dict(region='NA', tgt=1_000_000.0)])
     with warnings.catch_warnings():
@@ -89,14 +89,14 @@ def test_carveout_off_switch():
         q0, _ = cascade_many(hdf, t, group_keys=['region'],
                              target_col='tgt',
                              taxonomy=['region', 'team', 'rep'],
-                             metrics=DC)
+                             metrics=OnPrem)
         q1, _ = cascade_many(hdf, t, group_keys=['region'],
                              target_col='tgt',
                              taxonomy=['region', 'team', 'rep'],
-                             metrics=DC, new_ic_rule='none')
+                             metrics=OnPrem, new_ic_rule='none')
     i0 = q0.set_index('node_id')
     i1 = q1.set_index('node_id')
-    # default: r3 (dc=0) got a FULL equal share, above r4 (dc=50)
+    # default: r3 (onprem=0) got a FULL equal share, above r4 (onprem=50)
     assert i0.loc['r3', 'base_quota'] > i0.loc['r4', 'base_quota']
     assert pd.DataFrame(q0.attrs['combo_report']).iloc[0][
         'carveout_nodes'] == ['r3']
@@ -119,15 +119,15 @@ def test_levels_transition_default():
           "(500/500 -> 1M/0)")
     print(SEPARATOR)
     hdf = pd.DataFrame([dict(region='NA', team=f'T{i//2+1}',
-                             rep=f'r{i+1}', dc=[10, 30, 0, 0][i])
+                             rep=f'r{i+1}', onprem=[10, 30, 0, 0][i])
                         for i in range(4)])
     t = pd.DataFrame([dict(region='NA', tgt=1_000_000.0)])
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         lvl = cascade_levels(hdf, t, taxonomy=['region', 'team', 'rep'],
                              target_col='tgt',
-                             level_kwargs=[dict(metrics=DC),
-                                           dict(metrics=DC)])
+                             level_kwargs=[dict(metrics=OnPrem),
+                                           dict(metrics=OnPrem)])
     ix = lvl.set_index('node_id')
     assert abs(ix.loc['T1', 'base_quota'] - 1_000_000.0) < 0.5
     assert abs(ix.loc['T2', 'base_quota']) < 0.5
@@ -139,9 +139,9 @@ def test_levels_transition_default():
                               taxonomy=['region', 'team', 'rep'],
                               target_col='tgt',
                               level_kwargs=[
-                                  dict(metrics=DC,
+                                  dict(metrics=OnPrem,
                                        new_ic_rule='all_metrics_zero'),
-                                  dict(metrics=DC)])
+                                  dict(metrics=OnPrem)])
     ix2 = lvl2.set_index('node_id')
     assert abs(ix2.loc['T2', 'base_quota'] - 500_000.0) < 0.5
     print("  fixed by default; per-transition opt-in preserved")

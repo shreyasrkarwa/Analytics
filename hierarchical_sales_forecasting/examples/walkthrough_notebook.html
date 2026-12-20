@@ -137,10 +137,10 @@ print(df[['Region', 'IC', 'Q4_NetNewACV', 'Q4_CloudSeats',
 <pre class="output">Loaded 170 IC rows from examples/data/demo_hierarchy.csv
 Columns (30): ['Global', 'Region', 'RVP', 'Director', 'Manager', 'IC',
   'Q1_NetNewACV'...'Q4_NetNewACV', 'Q1_CloudSeats'...'Q4_CloudSeats',
-  'Q1_DCSeats'...'Q4_DCSeats', 'LTM_ExpansionSpent',
+  'Q1_OnPremSeats'...'Q4_OnPremSeats', 'LTM_ExpansionSpent',
   'Q1_Has_Active_Cert'...'Q4_Has_Active_Cert',
   'Open_Pipeline', 'Late_Stage_Commit', 'Best_Case_Adds', 'Is_Brand_New',
-  'NetNewACV_4Q_sum', 'CloudSeats_4Q_sum', 'DCSeats_4Q_sum']
+  'NetNewACV_4Q_sum', 'CloudSeats_4Q_sum', 'OnPremSeats_4Q_sum']
 
 First 2 rows (key columns only):
 Region                        IC  Q4_NetNewACV  Q4_CloudSeats  LTM_ExpansionSpent  Q4_Has_Active_Cert  Open_Pipeline Is_Brand_New
@@ -161,7 +161,7 @@ taxonomy = ['Global', 'Region', 'RVP', 'Director', 'Manager', 'IC']
 metrics_cols = [
     'Q1_NetNewACV','Q2_NetNewACV','Q3_NetNewACV','Q4_NetNewACV',
     'Q1_CloudSeats','Q2_CloudSeats','Q3_CloudSeats','Q4_CloudSeats',
-    'Q1_DCSeats','Q2_DCSeats','Q3_DCSeats','Q4_DCSeats',
+    'Q1_OnPremSeats','Q2_OnPremSeats','Q3_OnPremSeats','Q4_OnPremSeats',
     'LTM_ExpansionSpent',
     'Q1_Has_Active_Cert','Q2_Has_Active_Cert',
     'Q3_Has_Active_Cert','Q4_Has_Active_Cert',
@@ -199,7 +199,7 @@ Graph validated as a DAG: True</pre>
 declared_metrics = [
     MetricSpec('NetNewACV',       direction='proportional', weight=1.0, lookback=4),
     MetricSpec('CloudSeats',      direction='proportional', weight=1.0, lookback=4),
-    MetricSpec('DCSeats',         direction='inverse',      weight=1.0, lookback=4),
+    MetricSpec('OnPremSeats',         direction='inverse',      weight=1.0, lookback=4),
     MetricSpec('ExpansionSpent',  direction='inverse',      weight=1.0,
                columns=['LTM_ExpansionSpent']),
     MetricSpec('Has_Active_Cert', direction='proportional', weight=1.0, lookback=4),
@@ -208,7 +208,7 @@ declared_metrics = [
   <h3>Output</h3>
 <pre class="output">NetNewACV          direction=proportional  lookback=4
 CloudSeats         direction=proportional  lookback=4
-DCSeats            direction=inverse       lookback=4
+OnPremSeats            direction=inverse       lookback=4
 ExpansionSpent     direction=inverse       lookback=4  (single LTM column)
 Has_Active_Cert    direction=proportional  lookback=4  (boolean per quarter)</pre>
 
@@ -217,7 +217,7 @@ Has_Active_Cert    direction=proportional  lookback=4  (boolean per quarter)</pr
 
 <section class="step" id="step-4">
   <h2><span class="badge">4</span>Suggest weights for ALL secondary metrics<a class="anchor" href="#step-4">#</a></h2>
-  <p>All four secondary metrics (CloudSeats, DCSeats, ExpansionSpent, Has_Active_Cert) go through <code class="inline">suggest_weights</code>. NetNewACV is the cascade target itself — correlating it with itself is always 1.0 — so we pin it manually later as the anchor.</p>
+  <p>All four secondary metrics (CloudSeats, OnPremSeats, ExpansionSpent, Has_Active_Cert) go through <code class="inline">suggest_weights</code>. NetNewACV is the cascade target itself — correlating it with itself is always 1.0 — so we pin it manually later as the anchor.</p>
 
   <p>For boolean metrics, we aggregate per-quarter columns into a single per-IC count (0–4) so the correlation is meaningful:</p>
 
@@ -232,7 +232,7 @@ df['Has_Cert_4Q_sum'] = (
 candidates = [
     {'name': 'CloudSeats',      'column': 'CloudSeats_4Q_sum',
      'direction': 'proportional', 'lookback': 4},
-    {'name': 'DCSeats',         'column': 'DCSeats_4Q_sum',
+    {'name': 'OnPremSeats',         'column': 'OnPremSeats_4Q_sum',
      'direction': 'inverse',      'lookback': 4},
     {'name': 'ExpansionSpent',  'column': 'LTM_ExpansionSpent',
      'columns': ['LTM_ExpansionSpent'],
@@ -248,28 +248,28 @@ suggested, report = MetricSpec.suggest_weights(
   <h3>Output</h3>
 <pre class="output">Suggested weights:
   CloudSeats         direction=proportional  weight=0.980  corr=+0.980  (agrees)
-  DCSeats            direction=inverse       weight=0.117  corr=-0.117  (agrees)
+  OnPremSeats            direction=inverse       weight=0.117  corr=-0.117  (agrees)
   ExpansionSpent     direction=inverse       weight=0.095  corr=-0.095  (agrees)
   Has_Active_Cert    direction=proportional  weight=0.624  corr=+0.624  (agrees)
 
 No direction-mismatch warnings fired — data agrees with all directions.</pre>
 
-  <div class="takeaway"><strong>What you got.</strong> CloudSeats at +0.98 is the strongest secondary signal. Has_Active_Cert at +0.62 is a meaningful proportional pull. DCSeats (0.117) and ExpansionSpent (0.095) came back weak but in the expected directions, so they carry small data-driven weights. If a metric's data sign ever disagrees with the analyst's declared direction, the package warns loudly — but keeps the user's call. Degenerate slices (single row, zero variance, all-null columns) never raise — and since v0.12.0 they no longer silently equal-split either: statistically-undefined candidates KEEP their declared weights by default (<code class="inline">on_degenerate='proportional'</code>), so a 2-team slice with a 6x seat difference splits ~6x, not 50/50. The report flags them (<code class="inline">degenerate</code>/<code class="inline">fallback</code>), a warning names them, and <code class="inline">on_degenerate='equal'</code> (weight 0 → equal split, with the v0.10.2 warning) or <code class="inline">'raise'</code> restore stricter behaviors.</div>
+  <div class="takeaway"><strong>What you got.</strong> CloudSeats at +0.98 is the strongest secondary signal. Has_Active_Cert at +0.62 is a meaningful proportional pull. OnPremSeats (0.117) and ExpansionSpent (0.095) came back weak but in the expected directions, so they carry small data-driven weights. If a metric's data sign ever disagrees with the analyst's declared direction, the package warns loudly — but keeps the user's call. Degenerate slices (single row, zero variance, all-null columns) never raise — and since v0.12.0 they no longer silently equal-split either: statistically-undefined candidates KEEP their declared weights by default (<code class="inline">on_degenerate='proportional'</code>), so a 2-team slice with a 6x seat difference splits ~6x, not 50/50. The report flags them (<code class="inline">degenerate</code>/<code class="inline">fallback</code>), a warning names them, and <code class="inline">on_degenerate='equal'</code> (weight 0 → equal split, with the v0.10.2 warning) or <code class="inline">'raise'</code> restore stricter behaviors.</div>
 
-  <div class="callout"><strong>Suggested specs are directly usable (v0.7.1).</strong> How a spec finds its data, in order: explicit <code class="inline">columns=[...]</code> always wins → the <code class="inline">Q1_&lt;name&gt;…Q&lt;lookback&gt;_&lt;name&gt;</code> convention (what this walkthrough's quarterly columns use) → <strong>new:</strong> the plain column named exactly <code class="inline">&lt;name&gt;</code>. So if your data has one flat column per metric (<code class="inline">knowledge_workers</code>, <code class="inline">dc_seats</code>), specs from <code class="inline">suggest_weights</code> just work — the old <code class="inline">for s in suggested: s.columns = [s.name]</code> boilerplate is obsolete. The <code class="inline">column=</code> field above is used only for the correlation math and is never copied into the spec. And if an active metric resolves to zero signal across the whole tree (e.g., a typo'd name), <code class="inline">cascade_quota</code> now warns and lists the columns it tried.</div>
+  <div class="callout"><strong>Suggested specs are directly usable (v0.7.1).</strong> How a spec finds its data, in order: explicit <code class="inline">columns=[...]</code> always wins → the <code class="inline">Q1_&lt;name&gt;…Q&lt;lookback&gt;_&lt;name&gt;</code> convention (what this walkthrough's quarterly columns use) → <strong>new:</strong> the plain column named exactly <code class="inline">&lt;name&gt;</code>. So if your data has one flat column per metric (<code class="inline">employee_count</code>, <code class="inline">onprem_seats</code>), specs from <code class="inline">suggest_weights</code> just work — the old <code class="inline">for s in suggested: s.columns = [s.name]</code> boilerplate is obsolete. The <code class="inline">column=</code> field above is used only for the correlation math and is never copied into the spec. And if an active metric resolves to zero signal across the whole tree (e.g., a typo'd name), <code class="inline">cascade_quota</code> now warns and lists the columns it tried.</div>
 </section>
 
 <section class="step" id="step-5">
   <h2><span class="badge">5</span>Override a suggested weight (Pattern A)<a class="anchor" href="#step-5">#</a></h2>
-  <p>The RevOps team believes DCSeats is a bigger headwind than the historical data alone reflects (maybe a known platform sunset). The analyst overrides just that weight — the rest stay data-driven.</p>
+  <p>The RevOps team believes OnPremSeats is a bigger headwind than the historical data alone reflects (maybe a known platform sunset). The analyst overrides just that weight — the rest stay data-driven.</p>
 
   <h3>Code</h3>
 <pre class="code"><code># Edit in place — suggested is a list of MetricSpec, fully mutable
 for s in suggested:
-    if s.name == 'DCSeats':
+    if s.name == 'OnPremSeats':
         before = s.weight
         s.weight = 0.4   # analyst's domain judgment
-        print(f"  DCSeats weight: {before:.3f} (suggested) -> {s.weight:.3f}")
+        print(f"  OnPremSeats weight: {before:.3f} (suggested) -> {s.weight:.3f}")
 
 # Pin the cascade target (NetNewACV) at the anchor weight of 1.0
 cascade_metrics = [
@@ -278,16 +278,16 @@ cascade_metrics = [
 ]</code></pre>
 
   <h3>Output</h3>
-<pre class="output">DCSeats weight: 0.117 (suggested) -> 0.400 (overridden)
+<pre class="output">OnPremSeats weight: 0.117 (suggested) -> 0.400 (overridden)
 
 Final cascade metric set:
   NetNewACV          direction=proportional  weight=1.000
   CloudSeats         direction=proportional  weight=0.980
-  DCSeats            direction=inverse       weight=0.400
+  OnPremSeats            direction=inverse       weight=0.400
   ExpansionSpent     direction=inverse       weight=0.095
   Has_Active_Cert    direction=proportional  weight=0.624</pre>
 
-  <div class="callout"><strong>Pattern B alternative.</strong> Instead of mutating, you can build the final list by hand: <code class="inline">by_name = {s.name: s for s in suggested}; cascade_metrics = [MetricSpec('NetNewACV', ...), by_name['CloudSeats'], MetricSpec('DCSeats', ..., weight=0.4), by_name['Has_Active_Cert']]</code>. Either pattern works — mix-and-match between data-driven and hand-picked weights freely.</div>
+  <div class="callout"><strong>Pattern B alternative.</strong> Instead of mutating, you can build the final list by hand: <code class="inline">by_name = {s.name: s for s in suggested}; cascade_metrics = [MetricSpec('NetNewACV', ...), by_name['CloudSeats'], MetricSpec('OnPremSeats', ..., weight=0.4), by_name['Has_Active_Cert']]</code>. Either pattern works — mix-and-match between data-driven and hand-picked weights freely.</div>
 </section>
 
 <section class="step" id="step-6">
@@ -306,7 +306,7 @@ print(weights_df.to_string(index=False))</code></pre>
   metric           direction     input_weight   normalized_share  active
   NetNewACV        proportional         1.000             32.26%  yes
   CloudSeats       proportional         0.980             31.62%  yes
-  DCSeats          inverse              0.400             12.90%  yes
+  OnPremSeats          inverse              0.400             12.90%  yes
   ExpansionSpent   inverse              0.095              3.07%  yes
   Has_Active_Cert  proportional         0.624             20.15%  yes
 
@@ -314,11 +314,11 @@ Available programmatically as a DataFrame:
          metric    direction  input_weight  normalized_share  active
       NetNewACV proportional      1.000000          0.322619    True
      CloudSeats proportional      0.980063          0.316187    True
-        DCSeats      inverse      0.400000          0.129048    True
+        OnPremSeats      inverse      0.400000          0.129048    True
  ExpansionSpent      inverse      0.095085          0.030676    True
 Has_Active_Cert proportional      0.624482          0.201470    True</pre>
 
-  <div class="highlight"><strong>This is the table to put in your planning deck.</strong> "NetNewACV drives 32.3% of the allocation, CloudSeats 31.6%, Has_Active_Cert 20.1%, DCSeats 12.9% (inverse), and ExpansionSpent a light 3.1% dampener." Every input weight is also shown so reviewers can see your judgment vs. the data-driven values.</div>
+  <div class="highlight"><strong>This is the table to put in your planning deck.</strong> "NetNewACV drives 32.3% of the allocation, CloudSeats 31.6%, Has_Active_Cert 20.1%, OnPremSeats 12.9% (inverse), and ExpansionSpent a light 3.1% dampener." Every input weight is also shown so reviewers can see your judgment vs. the data-driven values.</div>
 
   <div class="takeaway"><strong>Auto-printed on every cascade.</strong> The cascader prints this same table before running, so analysts never have to remember to call it. Also accessible afterward via <code class="inline">cascader.weights_report</code>. Pass <code class="inline">verbose=False</code> to suppress in batch / test runs. Since v0.10.1 this rule is documented at every point of use (<code class="inline">MetricSpec.weight</code>, <code class="inline">cascade_quota</code>, README): influence = <code class="inline">weight / sum(active weights)</code>, active = weight &gt; 0 — so raw <code class="inline">[1.0, 0.5, 0.0]</code> acts as <code class="inline">[66.7%, 33.3%, 0%]</code>, and a raw 0.067 here is ~2.7% influence, not 6.7%.</div>
 </section>
@@ -335,11 +335,11 @@ Has_Active_Cert proportional      0.624482          0.201470    True</pre>
 
   <h3>Output</h3>
 <pre class="output">CloudSeats         inferred=proportional  weight=0.980  (corr=+0.980)
-DCSeats            inferred=inverse       weight=0.117  (corr=-0.117)
+OnPremSeats            inferred=inverse       weight=0.117  (corr=-0.117)
 ExpansionSpent     inferred=inverse       weight=0.095  (corr=-0.095)
 Has_Active_Cert    inferred=proportional  weight=0.624  (corr=+0.624)</pre>
 
-  <div class="callout"><strong>Useful for catching surprises.</strong> On this dataset every inferred direction matches the analyst's domain call — CloudSeats proportional ✓, DCSeats inverse ✓, ExpansionSpent inverse ✓, Has_Active_Cert proportional ✓. When a sign ever flips (data says proportional, domain says inverse), that's the cue for a RevOps conversation — but the cascader always respects the user's declared direction.</div>
+  <div class="callout"><strong>Useful for catching surprises.</strong> On this dataset every inferred direction matches the analyst's domain call — CloudSeats proportional ✓, OnPremSeats inverse ✓, ExpansionSpent inverse ✓, Has_Active_Cert proportional ✓. When a sign ever flips (data says proportional, domain says inverse), that's the cue for a RevOps conversation — but the cascader always respects the user's declared direction.</div>
 </section>
 
 <section class="step" id="step-8">
@@ -368,7 +368,7 @@ quotas_unhedged = dict(cascader.base_quotas)</code></pre>
   metric           direction     input_weight   normalized_share  active
   NetNewACV        proportional         1.000             32.26%  yes
   CloudSeats       proportional         0.980             31.62%  yes
-  DCSeats          inverse              0.400             12.90%  yes
+  OnPremSeats          inverse              0.400             12.90%  yes
   ExpansionSpent   inverse              0.095              3.07%  yes
   Has_Active_Cert  proportional         0.624             20.15%  yes
 
@@ -591,7 +591,7 @@ recon_df.to_csv(f'{OUT_DIR}/output_commit_reconciliation.csv', index=False)</cod
          metric    direction  input_weight  normalized_share  active
       NetNewACV proportional      1.000000          0.322619    True
      CloudSeats proportional      0.980063          0.316187    True
-        DCSeats      inverse      0.400000          0.129048    True
+        OnPremSeats      inverse      0.400000          0.129048    True
  ExpansionSpent      inverse      0.095085          0.030676    True
 Has_Active_Cert proportional      0.624482          0.201470    True
 
@@ -638,7 +638,7 @@ cascaded_with_meta = cascader.quotas_to_dataframe(
 IC_Mgr_Dir_RVP_APAC_1_1_1_1  Rep 048       310848.19
 IC_Mgr_Dir_RVP_APAC_1_1_1_2  Rep 169       362111.39
 IC_Mgr_Dir_RVP_APAC_1_1_1_3  Rep 039       280916.75</pre>
-The join is keyed on <strong>original</strong> ids via <code class="inline">hierarchy.id_map</code>, so it survives <code class="inline">on_collision</code> renames — and an <code class="inline">original_id</code> column appears automatically whenever any node was renamed. Since v0.31.0 (issue #18) the way back is complete: an <code class="inline">original_parent</code> column maps the parent side too (children of a renamed <em>manager</em> re-join cleanly), batch outputs self-map <em>everywhere</em> (clean combinations no longer show NaN after concat), and <code class="inline">cascade_many</code> stamps <code class="inline">attrs[&#39;id_map&#39;]</code> with the per-combination sanitized&rarr;original records. The <code class="inline">&lt;id&gt;__&lt;level_column&gt;</code> suffix is stable &mdash; and never something to parse. <code class="inline">cascade_many</code> accepts <code class="inline">metadata_cols=</code> too. And despite the name, it carries <strong>metric</strong> columns as well (v0.19.2, issue #16): list <code class="inline">knowledge_workers</code> in <code class="inline">metadata_cols</code> and every leaf row carries its value — even while that same column drives the cascade via an explicit <code class="inline">MetricSpec</code>; the cascade numbers are identical either way (pinned by test). One caveat on join keys: hierarchy leaves are identified by the deepest taxonomy column, cascade rows by group_keys + sub-target columns — columns that live only in the target frame are not valid join keys for leaf-grain data.</div>
+The join is keyed on <strong>original</strong> ids via <code class="inline">hierarchy.id_map</code>, so it survives <code class="inline">on_collision</code> renames — and an <code class="inline">original_id</code> column appears automatically whenever any node was renamed. Since v0.31.0 (issue #18) the way back is complete: an <code class="inline">original_parent</code> column maps the parent side too (children of a renamed <em>manager</em> re-join cleanly), batch outputs self-map <em>everywhere</em> (clean combinations no longer show NaN after concat), and <code class="inline">cascade_many</code> stamps <code class="inline">attrs[&#39;id_map&#39;]</code> with the per-combination sanitized&rarr;original records. The <code class="inline">&lt;id&gt;__&lt;level_column&gt;</code> suffix is stable &mdash; and never something to parse. <code class="inline">cascade_many</code> accepts <code class="inline">metadata_cols=</code> too. And despite the name, it carries <strong>metric</strong> columns as well (v0.19.2, issue #16): list <code class="inline">employee_count</code> in <code class="inline">metadata_cols</code> and every leaf row carries its value — even while that same column drives the cascade via an explicit <code class="inline">MetricSpec</code>; the cascade numbers are identical either way (pinned by test). One caveat on join keys: hierarchy leaves are identified by the deepest taxonomy column, cascade rows by group_keys + sub-target columns — columns that live only in the target frame are not valid join keys for leaf-grain data.</div>
 
   <div class="takeaway"><strong>Helpers used.</strong> <code class="inline">cascader.quotas_to_dataframe(quotas, level_names=taxonomy)</code> for the hierarchy-aware quota table, <code class="inline">cascader.quotas_diff_to_dataframe(original, adjusted, level_names=taxonomy)</code> for the redistribution comparison, <code class="inline">reconciler.reconcile_all(commits_df, ...)</code> for batch reconciliation. <code class="inline">cascader.weights_report</code> and <code class="inline">PipelineAdjuster.diagnose(...)</code> already return DataFrames, so just call <code class="inline">.to_csv()</code> directly.</div>
 </section>
@@ -733,8 +733,8 @@ Summary stats embedded:
 forward_metrics = [
     MetricSpec('Current_Seats_ProductX',  direction='proportional',
                weight=1.0, columns=['Current_Seats_ProductX']),
-    MetricSpec('Knowledge_Workers_Count', direction='proportional',
-               weight=0.7, columns=['Knowledge_Workers_Count']),
+    MetricSpec('Employee_Count', direction='proportional',
+               weight=0.7, columns=['Employee_Count']),
     MetricSpec('LTM_ExpansionSpent',      direction='inverse',
                weight=0.5, columns=['LTM_ExpansionSpent']),  # dampener
 ]
@@ -759,7 +759,7 @@ ws_quotas = cascader_ws.cascade_quota(
 <pre class="output">Multi-metric cascade — normalized weights:
   metric                   direction     input_weight   normalized_share  active
   Current_Seats_ProductX   proportional         1.000             45.45%  yes
-  Knowledge_Workers_Count  proportional         0.700             31.82%  yes
+  Employee_Count  proportional         0.700             31.82%  yes
   LTM_ExpansionSpent       inverse              0.500             22.73%  yes
 Gates active: 1 (Unmigrated_Seats); 18 nodes gated (will receive $0)
 
@@ -785,7 +785,7 @@ Sample gated IC rows (is_gated=True, cascaded_quota=0):
      5    IC IC_Mgr_Dir_RVP_APAC_1_1_1_2 Mgr_Dir_RVP_APAC_1_1_1     True             0.0      True
      5    IC IC_Mgr_Dir_RVP_APAC_1_1_1_3 Mgr_Dir_RVP_APAC_1_1_1     True             0.0      True</pre>
 
-  <div class="highlight"><strong>How gates work mathematically.</strong> Before the weighted blend runs at each level, the cascader checks every child against every gate. Gated children get quota = 0 and are removed from the blend pool — the non-gated siblings absorb the full target_to_distribute via the existing share-of-siblings math. Because gate values aggregate from leaves upward, a non-leaf is automatically gated iff <em>all</em> its descendants fail the gate. No extra propagation logic needed. Multiple gates compose with AND. CRO overrides win over gates. One recipe worth knowing (v0.31.1, issue #27): family/edition gate-bridges (Cloud inheriting its DC counterpart's entitlement) are a 6-line consumer-owned pandas bridge feeding this callable &mdash; deliberately a recipe, not an API, since the edition map and the sum-vs-max choice are catalog knowledge. See the README &ldquo;Recipes&rdquo; section; pinned by test. And since v0.33.0 (issues #51/#53) metric/gate callables receive the <em>full</em> cascade identity &mdash; group keys plus every sub-target column, evaluated per target row, values verbatim (issue #52: the package never case-normalizes) &mdash; so &ldquo;Migration &rarr; dc_seats, everything else &rarr; cloud_seats&rdquo; is one mapping keyed on <code class="inline">g[&#39;st1_sales_type&#39;]</code>, pinned equivalent to a manual split-and-concat. <code class="inline">weights_long</code> tags per-row records with the sub-target columns when slates vary, and <code class="inline">combo_report</code> reports <code class="inline">weights_source=&#39;mixed&#39;</code>.</div>
+  <div class="highlight"><strong>How gates work mathematically.</strong> Before the weighted blend runs at each level, the cascader checks every child against every gate. Gated children get quota = 0 and are removed from the blend pool — the non-gated siblings absorb the full target_to_distribute via the existing share-of-siblings math. Because gate values aggregate from leaves upward, a non-leaf is automatically gated iff <em>all</em> its descendants fail the gate. No extra propagation logic needed. Multiple gates compose with AND. CRO overrides win over gates. One recipe worth knowing (v0.31.1, issue #27): family/edition gate-bridges (Cloud inheriting its OnPrem counterpart's entitlement) are a 6-line consumer-owned pandas bridge feeding this callable &mdash; deliberately a recipe, not an API, since the edition map and the sum-vs-max choice are catalog knowledge. See the README &ldquo;Recipes&rdquo; section; pinned by test. And since v0.33.0 (issues #51/#53) metric/gate callables receive the <em>full</em> cascade identity &mdash; group keys plus every sub-target column, evaluated per target row, values verbatim (issue #52: the package never case-normalizes) &mdash; so &ldquo;Migration &rarr; onprem_seats, everything else &rarr; cloud_seats&rdquo; is one mapping keyed on <code class="inline">g[&#39;sales_motion&#39;]</code>, pinned equivalent to a manual split-and-concat. <code class="inline">weights_long</code> tags per-row records with the sub-target columns when slates vary, and <code class="inline">combo_report</code> reports <code class="inline">weights_source=&#39;mixed&#39;</code>.</div>
 
   <div class="callout"><strong>Configurable gate semantics (v0.9.0).</strong> The PASS predicate is now a knob: <code class="inline">gate_mode='gt'</code> (default — pass iff <code class="inline">value &gt; gate_threshold</code>, exactly the behavior above), <code class="inline">'ge'</code> ("at least N seats": <code class="inline">gate_threshold=5, gate_mode='ge'</code> lets a rep with exactly 5 pass), <code class="inline">'lt'</code>/<code class="inline">'le'</code> (gate reps with <em>too much</em> of a signal — e.g. <code class="inline">gate_threshold=100, gate_mode='le'</code> zeroes churn-heavy territories), and <code class="inline">'truthy'</code> (boolean entitlement flags, threshold ignored). Every mode inherits the <code class="inline">gate_fallback</code> no-stranding guarantees.</div>
 
@@ -795,14 +795,14 @@ Sample gated IC rows (is_gated=True, cascaded_quota=0):
 
 <pre class="code" style="margin-top:8px;"><code>quick = QuotaCascader(hierarchy_ws).cascade_proportional(
     'Global_Corp', 1_000_000, metric='Current_Seats_ProductX')
-# blends: metrics={'dc_seats': 1.0, 'cloud_seats': 0.5}</code></pre>
+# blends: metrics={'onprem_seats': 1.0, 'cloud_seats': 0.5}</code></pre>
 <pre class="output" style="margin-top:8px;">cascade_proportional one-liner (seat-share split): NA 55.4% · EMEA 12.9% · APAC 31.7%</pre>
 Deterministic and explainable at any slice size (n≤2 included), immune to the #33 degenerate-slice collapse by construction, and every cascade option (gates, <code class="inline">HedgeByDepth</code>, pins, base layer, <code class="inline">gating_report()</code>) passes straight through.</div>
 </section>
 
 <section class="step" id="step-17">
   <h2><span class="badge">17</span>Gate fallback + per-depth reconciliation — v0.5.0, issue #12<a class="anchor" href="#step-17">#</a></h2>
-  <p><strong>The bug this fixes:</strong> pre-v0.5.0, if <em>every</em> leaf under the cascade root failed the gate (e.g., a Migration cascade where no rep in the whole slice had DC entitlement), the root was gated to $0 and the target silently vanished. Consumers who patched depth 0 back to the target got a depth-1 shortfall equal to the fully-gated slice's target. Now: <strong>the root is never gated to $0</strong>, and the base (un-hedged) layer sums to the target at <em>every</em> depth.</p>
+  <p><strong>The bug this fixes:</strong> pre-v0.5.0, if <em>every</em> leaf under the cascade root failed the gate (e.g., a Migration cascade where no rep in the whole slice had OnPrem entitlement), the root was gated to $0 and the target silently vanished. Consumers who patched depth 0 back to the target got a depth-1 shortfall equal to the fully-gated slice's target. Now: <strong>the root is never gated to $0</strong>, and the base (un-hedged) layer sums to the target at <em>every</em> depth.</p>
 
   <div class="callout"><strong>The <code class="inline">gate_fallback</code> preference order.</strong> A fully-gated subtree's share first flows to its nearest non-gated <em>siblings</em> — that's the normal gate rollup, unchanged (a fully-gated team's quota goes to its sibling teams within the same sub-region, keeping the sub-region split consistent). Only when EVERY child of a funded node is gated does the fallback kick in: <code class="inline">'redistribute'</code> (default) relaxes the gate at that level as a last resort so the target still reaches ICs; <code class="inline">'strand_at_root'</code> keeps the money visible on the deepest non-gated ancestor and reports it via <code class="inline">cascader.unallocated</code>; <code class="inline">'error'</code> raises <code class="inline">GateAllocationError</code>.</div>
 
@@ -962,7 +962,7 @@ NA     1              $25,000,000 $25,000,000.02
 
 Wrote examples/data/output_batch_cascaded_quotas.csv</pre>
 
-  <div class="highlight"><strong>Prepare once, cascade many.</strong> Each region's hierarchy is built and validated once; Q1 and Q2 then cascade against the same prepared structure with identical shares (Q2 = Q1 × target ratio). With <code class="inline">group_keys</code> like <code class="inline">["st1_sales_type", "base_product_r4f", "regional"]</code> the same call scales to hundreds of combinations — replacing the ~150-line bespoke loop from issue #4. Since v0.15.0, <code class="inline">gate_metrics</code> may also be a <em>callable</em> evaluated per combination (<code class="inline">lambda g: DC_GATE if g['st1_sales_type'] == 'Migration' else None</code>) — conditional gating in one call instead of a split-and-concat pair, exactly equivalent number-for-number (pinned by test). And since v0.19.0, <code class="inline">metrics</code> takes the same callable shape for <em>mixed weight strategies</em>: fix some combinations' slates verbatim (<code class="inline">lambda g: DC_ONLY if g['st1_sales_type'] == 'Migration' else None</code>) while the rest fall through to <code class="inline">suggest_config</code> — Migration guaranteed pure DC-seat share, everything else data-driven, one call.</div>
+  <div class="highlight"><strong>Prepare once, cascade many.</strong> Each region's hierarchy is built and validated once; Q1 and Q2 then cascade against the same prepared structure with identical shares (Q2 = Q1 × target ratio). With <code class="inline">group_keys</code> like <code class="inline">["sales_motion", "product_line", "regional"]</code> the same call scales to hundreds of combinations — replacing the ~150-line bespoke loop from issue #4. Since v0.15.0, <code class="inline">gate_metrics</code> may also be a <em>callable</em> evaluated per combination (<code class="inline">lambda g: ONPREM_GATE if g['sales_motion'] == 'Migration' else None</code>) — conditional gating in one call instead of a split-and-concat pair, exactly equivalent number-for-number (pinned by test). And since v0.19.0, <code class="inline">metrics</code> takes the same callable shape for <em>mixed weight strategies</em>: fix some combinations' slates verbatim (<code class="inline">lambda g: ONPREM_ONLY if g['sales_motion'] == 'Migration' else None</code>) while the rest fall through to <code class="inline">suggest_config</code> — Migration guaranteed pure OnPrem-seat share, everything else data-driven, one call.</div>
 
   <div class="takeaway"><strong>Everything travels with the rows.</strong> The long output carries group keys, sub-target columns, the input target, <code class="inline">cascaded_quota</code>, <code class="inline">base_quota</code> (un-hedged), and the gate audit columns — ready for <code class="inline">.to_csv()</code>, <code class="inline">.to_sql()</code>, or a BI tool, no post-hoc tagging.</div>
 
@@ -979,13 +979,13 @@ Director Dir_RVP_NA_1_1 RVP_NA_1  2535350.99      2662118.54
 Base conserved at every level: True (RVPs by ACV, Directors by CloudSeats +5%)</pre>
 Each transition hedges only its own step; base conservation holds per parent at every level; sub-target keys (quarters) thread through; dropped targets carry a <code class="inline">level</code> tag. With uniform kwargs the result equals a single full-tree <code class="inline">cascade_many</code> (pinned test) — and the one-level primitive itself is just <code class="inline">cascade_many(df, targets, group_keys=[parent_col], taxonomy=[parent_col, child_col])</code>. Fully auditable since v0.34.0 (issue #56): the output&rsquo;s <code class="inline">attrs</code> carry per-transition <code class="inline">weights_long</code>, <code class="inline">combo_report</code> and <code class="inline">id_map</code> records, tagged with <code class="inline">transition</code>/<code class="inline">level</code> &mdash; parity with <code class="inline">cascade_many</code>, per-row policy provenance included.</div>
 
-  <div class="callout"><strong>Aggregate pins across cascades (v0.16.0).</strong> "This territory carries exactly $500k in TOTAL across every product and quarter" is one call on the batch output: <code class="inline">apply_pins(quotas_long, pins=[Pin(node, 500_000)], freeze_nodes=[...])</code>. The pinned node keeps its baseline mix across combos; siblings absorb each cascade's delta proportionally (manager pins and manager absorbers rescale whole subtrees, parents conserve, floors at $0 — never negative); frozen/excluded nodes are never touched (issue #24) — and since v0.20.0 (issue #39) that protection reaches <em>inside</em> subtrees: a manager pin rescales AROUND descendants that are separately pinned, frozen, or excluded (free siblings stretch to fill, so pin order no longer matters), absorption is weighted by free capacity, and a <code class="inline">basis='cascaded'</code> manager pin under <code class="inline">HedgeByDepth</code> rolls descendants up to pinned &times; the cross-level hedge (pinned by test); infeasible pins land in the feasibility report with the unabsorbed amount (plus <code class="inline">subtree_shortfall</code> when protected descendants exceed the pin); <code class="inline">is_pinned</code>/<code class="inline">pin_type</code> mark provenance. Since v0.21.0 (issue #40) you don’t pass <code class="inline">row_keys</code> on batch outputs at all: <code class="inline">cascade_many</code> stamps the cascade identity on <code class="inline">.attrs[’cascade_row_keys’]</code> and <code class="inline">apply_pins</code> reads it — and if the keys are ever wrong (per-node columns poisoning the identity), it raises naming the offending columns instead of silently downgrading manager pins to leaf pins. And pin <em>list order</em> never matters (v0.22.0, issue #41): pins apply in canonical depth order internally — managers before leaves, stable within a depth — so the whole output frame, absorber rows included, is identical for any ordering, while the feasibility report keeps your list order. And a pin matching <em>zero</em> rows (v0.25.0, issue #48) no longer aborts the batch: <code class="inline">apply_pins(..., on_missing=&#39;skip&#39;</code> or <code class="inline">&#39;warn&#39;)</code> drops it into the report (<code class="inline">skipped=True</code>, <code class="inline">reason=&#39;node_absent&#39;|&#39;empty_scope&#39;</code>) with no ghost side-effects — the node still absorbs and rescales normally; default stays <code class="inline">&#39;error&#39;</code>. And intentional un-absorption is no longer noise (v0.29.0, issue #45): the report’s <code class="inline">unabsorbed_reason</code> distinguishes <code class="inline">no_siblings</code> (root pin) and <code class="inline">all_blocked</code> (your own pins/excludes/freezes emptied the absorber set — e.g. a fully specified partition whose deltas cancel) from <code class="inline">floors_at_zero</code> (genuine); an <code class="inline">intentional</code> flag marks the first two and only genuine floors warn. Triage = <code class="inline">report[~report.intentional &amp; ~report.feasible]</code>. Since v0.35.0 (issues #54/#55) the CROSS-pin blind spot is closed too: individually-valid pins that collectively break a parent&rsquo;s slice always land in <code class="inline">attrs[&#39;overshoot_report&#39;]</code> per (parent, combo) with one summary warning; <code class="inline">on_overshoot=&#39;scale_pins&#39;</code> auto-fits them (scaled pins flagged honestly), and <code class="inline">enforce_identities()</code> is the standalone reconcile-that-fixes primitive &mdash; pinned children hold, free children stretch, hedged identities restore via per-row ratios, clean frames come back bit-identical. Since v0.37.0 (issues #58/#59) it anchors both ways: <code class="inline">anchor=&#39;leaves&#39;</code> derives every parent bottom-up as the exact sum of its children (pins never touched, root floats, conservation by construction), and <code class="inline">on_overshoot=&#39;rebalance&#39;</code> floats a node&rsquo;s per-combo values to its child sums whenever its aggregate is conserved &mdash; so aggregate pins stay exact and deliberate per-combo concentration (<code class="inline">concentrate</code>/<code class="inline">resplit_by_metric</code>) no longer tempts the old one-directional <code class="inline">scale_pins</code> into losing money. Scaled pins now carry per-row <code class="inline">factor</code>s and warnings name <code class="inline">node@combo</code>. One recipe that falls out of all this (v0.22.1, issue #42): <em>remainder pins</em>. "These children are fixed, the unpinned one takes the rest" is just <code class="inline">[Pin(&#39;T1&#39;, x), Pin(&#39;T2&#39;, y)]</code> — pinned nodes never absorb for other pins, so the leftover lands on the unpinned siblings at baseline proportions with the parent conserved; add <code class="inline">Pin(parent, total)</code> to pin the envelope too. Since v0.46.0 (issue #69) one node can satisfy SEVERAL overlapping totals at once: per-sales_type row totals AND a DC product-group total constrain two different cuts of the same cell matrix &mdash; <code class="inline">fit_constraints(q, 'EAST2_1', [{'scope': {'st': 'Exp'}, 'total': 2_451_246}, ..., {'scope': {'product': DC_PRODUCTS}, 'total': 163_779.42}])</code> solves them jointly by iterative proportional fitting (the filer&rsquo;s own instinct &mdash; their exact numbers converge in 7 sweeps), moving DC&harr;Cloud <em>within</em> each sales type, preserving mix inside every intersection, keeping $0 cells at $0. Fitted cells apply through <code class="inline">apply_pins</code> (all guarantees inherited; a single-cut fit is bit-identical to a plain scoped pin); contradictory cuts raise with a per-constraint achieved-vs-requested residual table:
+  <div class="callout"><strong>Aggregate pins across cascades (v0.16.0).</strong> "This territory carries exactly $500k in TOTAL across every product and quarter" is one call on the batch output: <code class="inline">apply_pins(quotas_long, pins=[Pin(node, 500_000)], freeze_nodes=[...])</code>. The pinned node keeps its baseline mix across combos; siblings absorb each cascade's delta proportionally (manager pins and manager absorbers rescale whole subtrees, parents conserve, floors at $0 — never negative); frozen/excluded nodes are never touched (issue #24) — and since v0.20.0 (issue #39) that protection reaches <em>inside</em> subtrees: a manager pin rescales AROUND descendants that are separately pinned, frozen, or excluded (free siblings stretch to fill, so pin order no longer matters), absorption is weighted by free capacity, and a <code class="inline">basis='cascaded'</code> manager pin under <code class="inline">HedgeByDepth</code> rolls descendants up to pinned &times; the cross-level hedge (pinned by test); infeasible pins land in the feasibility report with the unabsorbed amount (plus <code class="inline">subtree_shortfall</code> when protected descendants exceed the pin); <code class="inline">is_pinned</code>/<code class="inline">pin_type</code> mark provenance. Since v0.21.0 (issue #40) you don’t pass <code class="inline">row_keys</code> on batch outputs at all: <code class="inline">cascade_many</code> stamps the cascade identity on <code class="inline">.attrs[’cascade_row_keys’]</code> and <code class="inline">apply_pins</code> reads it — and if the keys are ever wrong (per-node columns poisoning the identity), it raises naming the offending columns instead of silently downgrading manager pins to leaf pins. And pin <em>list order</em> never matters (v0.22.0, issue #41): pins apply in canonical depth order internally — managers before leaves, stable within a depth — so the whole output frame, absorber rows included, is identical for any ordering, while the feasibility report keeps your list order. And a pin matching <em>zero</em> rows (v0.25.0, issue #48) no longer aborts the batch: <code class="inline">apply_pins(..., on_missing=&#39;skip&#39;</code> or <code class="inline">&#39;warn&#39;)</code> drops it into the report (<code class="inline">skipped=True</code>, <code class="inline">reason=&#39;node_absent&#39;|&#39;empty_scope&#39;</code>) with no ghost side-effects — the node still absorbs and rescales normally; default stays <code class="inline">&#39;error&#39;</code>. And intentional un-absorption is no longer noise (v0.29.0, issue #45): the report’s <code class="inline">unabsorbed_reason</code> distinguishes <code class="inline">no_siblings</code> (root pin) and <code class="inline">all_blocked</code> (your own pins/excludes/freezes emptied the absorber set — e.g. a fully specified partition whose deltas cancel) from <code class="inline">floors_at_zero</code> (genuine); an <code class="inline">intentional</code> flag marks the first two and only genuine floors warn. Triage = <code class="inline">report[~report.intentional &amp; ~report.feasible]</code>. Since v0.35.0 (issues #54/#55) the CROSS-pin blind spot is closed too: individually-valid pins that collectively break a parent&rsquo;s slice always land in <code class="inline">attrs[&#39;overshoot_report&#39;]</code> per (parent, combo) with one summary warning; <code class="inline">on_overshoot=&#39;scale_pins&#39;</code> auto-fits them (scaled pins flagged honestly), and <code class="inline">enforce_identities()</code> is the standalone reconcile-that-fixes primitive &mdash; pinned children hold, free children stretch, hedged identities restore via per-row ratios, clean frames come back bit-identical. Since v0.37.0 (issues #58/#59) it anchors both ways: <code class="inline">anchor=&#39;leaves&#39;</code> derives every parent bottom-up as the exact sum of its children (pins never touched, root floats, conservation by construction), and <code class="inline">on_overshoot=&#39;rebalance&#39;</code> floats a node&rsquo;s per-combo values to its child sums whenever its aggregate is conserved &mdash; so aggregate pins stay exact and deliberate per-combo concentration (<code class="inline">concentrate</code>/<code class="inline">resplit_by_metric</code>) no longer tempts the old one-directional <code class="inline">scale_pins</code> into losing money. Scaled pins now carry per-row <code class="inline">factor</code>s and warnings name <code class="inline">node@combo</code>. One recipe that falls out of all this (v0.22.1, issue #42): <em>remainder pins</em>. "These children are fixed, the unpinned one takes the rest" is just <code class="inline">[Pin(&#39;T1&#39;, x), Pin(&#39;T2&#39;, y)]</code> — pinned nodes never absorb for other pins, so the leftover lands on the unpinned siblings at baseline proportions with the parent conserved; add <code class="inline">Pin(parent, total)</code> to pin the envelope too. Since v0.46.0 (issue #69) one node can satisfy SEVERAL overlapping totals at once: per-sales_type row totals AND a OnPrem product-group total constrain two different cuts of the same cell matrix &mdash; <code class="inline">fit_constraints(q, 'EAST_T1', [{'scope': {'st': 'Exp'}, 'total': 2_451_246}, ..., {'scope': {'product': ONPREM_PRODUCTS}, 'total': 163_779.42}])</code> solves them jointly by iterative proportional fitting (the filer&rsquo;s own instinct &mdash; their exact numbers converge in 7 sweeps), moving OnPrem&harr;Cloud <em>within</em> each sales type, preserving mix inside every intersection, keeping $0 cells at $0. Fitted cells apply through <code class="inline">apply_pins</code> (all guarantees inherited; a single-cut fit is bit-identical to a plain scoped pin); contradictory cuts raise with a per-constraint achieved-vs-requested residual table:
 
 <pre class="output" style="margin-top:8px;">--- fit_constraints(): two cuts at once (v0.46.0) ---
-4 overlapping cuts (3 sales-type rows + 1 DC group): 7 sweeps, all exact: True
-Exp $2,451,246 / DC $163,779.42 — both cuts hold at once</pre>
+4 overlapping cuts (3 sales-type rows + 1 OnPrem group): 7 sweeps, all exact: True
+Exp $2,451,246 / OnPrem $163,779.42 — both cuts hold at once</pre>
 
-Since v0.45.0 (issue #68) the move family has its missing fourth member: <code class="inline">transfer(q, src, dst, amount=250_000, scope={'base_product_r4f': DC_PRODUCTS})</code> &mdash; exact dollars between ANY two nodes (cross-parent fine), with every sales-type &times; product cell conserved across the pair (receipts showed <code class="inline">reallocate</code> landing a DC-heavy draw in the recipient&rsquo;s Cloud-heavy mix). Draws proportionally across src&rsquo;s eligible cells, lands the IDENTICAL per-cell amount on dst&rsquo;s matched rows, adjusts both ancestor chains (net zero at shared ancestors), re-derives hedged values per row; <code class="inline">to_total=</code> takes post-move numbers, negative amounts reverse; deliberately NOT pin sugar (pins let siblings absorb &mdash; transfers must not):
+Since v0.45.0 (issue #68) the move family has its missing fourth member: <code class="inline">transfer(q, src, dst, amount=250_000, scope={'product_line': ONPREM_PRODUCTS})</code> &mdash; exact dollars between ANY two nodes (cross-parent fine), with every sales-type &times; product cell conserved across the pair (receipts showed <code class="inline">reallocate</code> landing a OnPrem-heavy draw in the recipient&rsquo;s Cloud-heavy mix). Draws proportionally across src&rsquo;s eligible cells, lands the IDENTICAL per-cell amount on dst&rsquo;s matched rows, adjusts both ancestor chains (net zero at shared ancestors), re-derives hedged values per row; <code class="inline">to_total=</code> takes post-move numbers, negative amounts reverse; deliberately NOT pin sugar (pins let siblings absorb &mdash; transfers must not):
 
 <pre class="output" style="margin-top:8px;">--- transfer(): cell-matched move (v0.45.0) ---
 moved $100K IC_Mgr_Dir_RVP_NA_1_1_1_1 -> IC_Mgr_Dir_RVP_NA_1_1_1_2 across 2 cells; dst delta $100,000; per-cell exact: True</pre>
@@ -1026,7 +1026,7 @@ IC_Mgr_Dir_RVP_NA_1_1_1_1     leaf         500000.0        500000.0         0.0 
 Frozen rep untouched: True · is_pinned rows: 2</pre>
 (Per-cascade pins, hedge basis, and post-edit re-hedging live in v0.13.0's <code class="inline">new_ic_overrides</code>/<code class="inline">override_basis</code>/<code class="inline">rehedge</code>.)</div>
 
-  <div class="callout"><strong>Cross-sibling redistribution (v0.23.0, issue #43).</strong> &ldquo;This region gets zero Migration; move it to its siblings proportionally&rdquo; is one call &mdash; <code class="inline">redistribute(quotas_long, 'EAST', scope={'st1_sales_type': 'Migration'})</code>, or with an explicit split <code class="inline">weights={'CENTRAL': .7, 'WEST': .3}</code> (also <code class="inline">'equal'</code>, or <code class="inline">to_nodes=[...]</code> to restrict recipients). Thin sugar over <code class="inline">apply_pins</code> &mdash; it writes the pins for you &mdash; so the source subtree zeroes and destination subtrees grow at <em>every</em> depth, parents conserve, hedged values re-derive from each row's own ratio, other scopes stay untouched, and recipients must be siblings (cross-parent moves are <code class="inline">route_targets</code>' job; the error says so). The returned report tags each node source/destination/bystander with an <code class="inline">exact</code> flag &mdash; bystanders are <em>verified</em> back at baseline to the cent:
+  <div class="callout"><strong>Cross-sibling redistribution (v0.23.0, issue #43).</strong> &ldquo;This region gets zero Migration; move it to its siblings proportionally&rdquo; is one call &mdash; <code class="inline">redistribute(quotas_long, 'EAST', scope={'sales_motion': 'Migration'})</code>, or with an explicit split <code class="inline">weights={'CENTRAL': .7, 'WEST': .3}</code> (also <code class="inline">'equal'</code>, or <code class="inline">to_nodes=[...]</code> to restrict recipients). Thin sugar over <code class="inline">apply_pins</code> &mdash; it writes the pins for you &mdash; so the source subtree zeroes and destination subtrees grow at <em>every</em> depth, parents conserve, hedged values re-derive from each row's own ratio, other scopes stay untouched, and recipients must be siblings (cross-parent moves are <code class="inline">route_targets</code>' job; the error says so). The returned report tags each node source/destination/bystander with an <code class="inline">exact</code> flag &mdash; bystanders are <em>verified</em> back at baseline to the cent:
 <pre class="output" style="margin-top:8px;">redistribute('NA') -> source zeroed, siblings grew proportionally:
 node        role  baseline_total  achieved_total  exact
   NA      source      52500000.0             0.0   True
@@ -1037,9 +1037,9 @@ And the inverse (v0.24.0, issue #47): <code class="inline">concentrate(quotas_lo
 node        role  baseline_total  achieved_total  exact
   NA destination      52500000.0     105000000.0   True
 EMEA      source      25200000.0             0.0   True
-APAC      source      27300000.0             0.0   True</pre> The family is completed by v0.36.0 (issue #57): <code class="inline">reallocate(sources=[...], fraction=0.75, weights={&#39;r_a&#39;: .6, &#39;r_b&#39;: .4})</code> for partial multi-source moves with explicit splits (<code class="inline">redistribute(x)</code> &equiv; <code class="inline">reallocate([x], fraction=1.0)</code>, pinned), and <code class="inline">resplit_by_metric(node, &#39;dc_seats&#39;)</code> to re-split a node&rsquo;s children per cascade by a carried metric column &mdash; frozen children hold, subtrees rescale, <code class="inline">reconcile()</code> stays clean.</div>
+APAC      source      27300000.0             0.0   True</pre> The family is completed by v0.36.0 (issue #57): <code class="inline">reallocate(sources=[...], fraction=0.75, weights={&#39;r_a&#39;: .6, &#39;r_b&#39;: .4})</code> for partial multi-source moves with explicit splits (<code class="inline">redistribute(x)</code> &equiv; <code class="inline">reallocate([x], fraction=1.0)</code>, pinned), and <code class="inline">resplit_by_metric(node, &#39;onprem_seats&#39;)</code> to re-split a node&rsquo;s children per cascade by a carried metric column &mdash; frozen children hold, subtrees rescale, <code class="inline">reconcile()</code> stays clean.</div>
 
-  <div class="callout"><strong>Subtree metric rollups (v0.26.0, issues #17/#49).</strong> The &ldquo;why&rdquo; behind every node's quota, without hand-rolled groupbys: <code class="inline">rollup_metrics(quotas_long, ['knowledge_workers'])</code> adds a <code class="inline">&lt;metric&gt;_subtree</code> column per metric &mdash; leaf rows keep their own value, managers get the subtree aggregate, each cascade isolated via <code class="inline">attrs['cascade_row_keys']</code>. Or one flag on the batch driver: <code class="inline">cascade_many(..., metadata_cols=[...], attach_metrics=True)</code>. Aggregates run over descendant <em>leaves</em> (<code class="inline">agg='mean'|'max'|'min'</code> are leaf aggregates, never means of means), carried columns stay leaf-grain (NaN on managers), and wrong keys raise via the #40 orphan guard instead of corrupting. <code class="inline">cascade_levels</code> outputs now inherit the root key columns at every depth and carry the stamp, so this (and pins) work on them too. Coverage analysis is one line: <code class="inline">out['pipeline_subtree'] / out['base_quota']</code>.
+  <div class="callout"><strong>Subtree metric rollups (v0.26.0, issues #17/#49).</strong> The &ldquo;why&rdquo; behind every node's quota, without hand-rolled groupbys: <code class="inline">rollup_metrics(quotas_long, ['employee_count'])</code> adds a <code class="inline">&lt;metric&gt;_subtree</code> column per metric &mdash; leaf rows keep their own value, managers get the subtree aggregate, each cascade isolated via <code class="inline">attrs['cascade_row_keys']</code>. Or one flag on the batch driver: <code class="inline">cascade_many(..., metadata_cols=[...], attach_metrics=True)</code>. Aggregates run over descendant <em>leaves</em> (<code class="inline">agg='mean'|'max'|'min'</code> are leaf aggregates, never means of means), carried columns stay leaf-grain (NaN on managers), and wrong keys raise via the #40 orphan guard instead of corrupting. <code class="inline">cascade_levels</code> outputs now inherit the root key columns at every depth and carry the stamp, so this (and pins) work on them too. Coverage analysis is one line: <code class="inline">out['pipeline_subtree'] / out['base_quota']</code>.
 <pre class="output" style="margin-top:8px;">       node_id  depth  base_quota  Q1_NetNewACV  Q1_NetNewACV_subtree
    Global_Corp      0 25000000.00           NaN           19875005.09
             NA      1 25000000.00           NaN           19875005.09
@@ -1103,7 +1103,7 @@ Multi-metric cascade:   5 metrics blended ($50M -> $56,436,424 with hedging)
 Hedge buffer:           $6,436,424 (12.87% overassignment, full audit in CSV)
 Base-layer invariant:   sum(base_quotas at depth d) == $50M for ALL d (v0.5.0)
 Normalized weights:     NetNewACV 32.3% · CloudSeats 31.6% · Has_Active_Cert 20.1%
-                        DCSeats 12.9% · ExpansionSpent 3.1%
+                        OnPremSeats 12.9% · ExpansionSpent 3.1%
 Brand-new ICs handled:  29 reps got equal-share carve-out
 CRO overrides applied:  1 (pinned at $1,200,000)
 Pipeline diagnosis:     ran on multi-column sum across 3 columns

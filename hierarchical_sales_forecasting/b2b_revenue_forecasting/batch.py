@@ -70,7 +70,7 @@ def cascade_many(
     hierarchy_df : pd.DataFrame
         Long frame with taxonomy columns + metric/gate columns, one row
         per leaf (rep/territory). May also carry the group_key columns
-        used to slice it (e.g. st1_sales_type, base_product_r4f).
+        used to slice it (e.g. sales_motion, product_line).
     target_df : pd.DataFrame
         One row per cascade to run: group_key columns + `target_col`.
         Any OTHER columns (e.g. fiscal_quarter) are treated as
@@ -80,7 +80,7 @@ def cascade_many(
         Columns defining a combination. Every group_key must exist in
         target_df; those that also exist in hierarchy_df are used to
         filter it. The taxonomy root column may be one of them (typical:
-        ["st1_sales_type", "base_product_r4f", "regional"]).
+        ["sales_motion", "product_line", "regional"]).
     target_col : str
         Column in target_df holding the dollar target for that cascade.
     taxonomy : list[str]
@@ -94,7 +94,7 @@ def cascade_many(
         returns a fixed slate — honored verbatim — or None to fall
         through. Since v0.33.0 (issue #51) the callable receives the
         FULL cascade identity: group keys AND every sub-target column
-        (e.g. st1_sales_type, fiscal_quarter), evaluated per target
+        (e.g. sales_motion, fiscal_quarter), evaluated per target
         row, with values passed VERBATIM (never case-normalized —
         issue #52). Per-sub-target routing is therefore just the
         mapping pattern below (issue #53). With `suggest_config` present, None means "use the
@@ -102,11 +102,11 @@ def cascade_many(
         per `weights_mode`); without it, None means the legacy
         '_Attainment' path, matching cascade_quota(metrics=None)::
 
-            DC_ONLY = [MetricSpec('dc_seats', direction='proportional',
+            ONPREM_ONLY = [MetricSpec('onprem_seats', direction='proportional',
                                   weight=1.0)]
             cascade_many(...,
-                metrics=lambda g: (DC_ONLY
-                                   if g['st1_sales_type'] == 'Migration'
+                metrics=lambda g: (ONPREM_ONLY
+                                   if g['sales_motion'] == 'Migration'
                                    else None),
                 suggest_config=dict(...), weights_mode='per_group')
 
@@ -124,20 +124,20 @@ def cascade_many(
         row — gates only where the policy says so::
 
             gate_metrics=lambda g: (
-                [MetricSpec('dc_seats', columns=['dc_seats'])]
-                if g['st1_sales_type'] == 'Migration' else None)
+                [MetricSpec('onprem_seats', columns=['onprem_seats'])]
+                if g['sales_motion'] == 'Migration' else None)
 
         A mapping-style policy is the same thing via dict.get::
 
-            BY_TYPE = {'Migration': [MetricSpec('dc_seats',
-                                                columns=['dc_seats'])]}
-            gate_metrics=lambda g: BY_TYPE.get(g['st1_sales_type'])
+            BY_TYPE = {'Migration': [MetricSpec('onprem_seats',
+                                                columns=['onprem_seats'])]}
+            gate_metrics=lambda g: BY_TYPE.get(g['sales_motion'])
 
         If the callable raises for a combination, that combination is
         handled per `on_error` (skip + dropped-targets frame, or raise).
 
         Family/edition entitlement bridges (issue #27, e.g. a Cloud
-        product gating on its DC counterpart's seats) are a RECIPE,
+        product gating on its OnPrem counterpart's seats) are a RECIPE,
         not an API: compute the bridged column in pandas (consumer-
         owned edition map; sum-vs-max is your catalog decision) and
         gate on it here. See README "Recipes"; pinned by
@@ -178,7 +178,7 @@ def cascade_many(
     metadata_cols : list[str], optional
         Columns carried through to the LEAF rows of quotas_long_df
         (issue #7) — and despite the name, that includes METRIC columns
-        (issue #16): list `knowledge_workers` here and every leaf row
+        (issue #16): list `employee_count` here and every leaf row
         carries its value, so pipeline-coverage / capacity analysis
         needs no re-join against the source frame. Carried columns are
         excluded from AUTO metric ingestion, but explicit MetricSpecs
@@ -720,15 +720,15 @@ def cascade_levels(
 
         result = cascade_levels(
             hierarchy_df, regional_targets,
-            taxonomy=['regional', 'node_3_region', 'node_4_team',
-                      'node_5_rep_no'],
+            taxonomy=['regional', 'l3_region', 'l4_team',
+                      'l5_rep_id'],
             target_col='nn_acv_target',
             level_kwargs=[
                 dict(metrics=KW_SPECS),                      # d0 -> d1
                 dict(metrics=KW_SPECS, hedge_multiplier=1.05),  # d1 -> d2
                 dict(metrics=SEAT_SPECS,                     # d2 -> d3
-                     gate_metrics=DC_GATE,
-                     new_ic_overrides={'East1_4': 250_000}),
+                     gate_metrics=ONPREM_GATE,
+                     new_ic_overrides={'East1-T4': 250_000}),
             ])
 
     Diagnostics parity (issue #56, v0.34.0): the output's .attrs carry
@@ -970,7 +970,7 @@ def route_targets(
         gov = dropped[dropped.reason.str.contains('no rows')]
         routed = route_targets(
             gov, quotas,
-            recipients=['UKI1_2', 'UKI2_1', 'NORD1_3'],
+            recipients=['NORTH_T2', 'NORTH_T4', 'SOUTH_T3'],
             target_col='nn_acv_target',
             recipient_keys={'regional': 'Enterprise_EMEA'},
         )

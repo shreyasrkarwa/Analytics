@@ -5,3 +5,25 @@ build/
 __pycache__/
 *.pyc
 .DS_Store
+
+# --- Paper drafts and submission files: never commit these ---------------
+# (kept here, inside the package folder, so the rule travels with the
+#  folder if it becomes its own repository)
+*.pdf
+*.docx
+*.doc
+*.gdoc
+*.tex
+/ssrn_*
+/jrpm_*
+/tds_submission*
+/towards_ai_article*
+/article_extracted*
+/*manuscript*
+/*_paper*.md
+/Solving the Hierarchy Problem*
+/generate_jrpm_paper.py
+/generate_ssrn_pdf.py
+/generate_hierarchy_diagram.py
+/hierarchy_dag.png
+/_to_delete/

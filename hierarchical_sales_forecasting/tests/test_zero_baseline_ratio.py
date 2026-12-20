@@ -35,7 +35,7 @@ KW = [MetricSpec('kw', direction='proportional', weight=1.0,
 
 def _zeroed():
     """5-rep team, hedge 1.1 (reps depth 2 -> cum ratio 1.21); r4
-    zeroed like a no-dc_seats Migration slice."""
+    zeroed like a no-onprem_seats Migration slice."""
     hdf = pd.DataFrame([dict(region='JP', team='T', rep=r, kw=100)
                         for r in ['r1', 'r2', 'r3', 'r4', 'r5']])
     targets = pd.DataFrame([dict(region='JP', st='Migration',

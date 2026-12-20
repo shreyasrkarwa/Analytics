@@ -1148,13 +1148,13 @@ def redistribute(
     proportionally" is::
 
         edited, report = redistribute(quotas_long, 'EAST',
-                                      scope={'st1_sales_type': 'Migration'})
+                                      scope={'sales_motion': 'Migration'})
 
     Custom split (the issue's `weights=`)::
 
         edited, report = redistribute(quotas_long, 'EAST',
                                       weights={'CENTRAL': .7, 'WEST': .3},
-                                      scope={'st1_sales_type': 'Migration'})
+                                      scope={'sales_motion': 'Migration'})
 
     This is a thin convenience over `apply_pins` — it writes the pins
     for you (source pinned to $0, each destination pinned to
@@ -1342,7 +1342,7 @@ def concentrate(
     every other CENTRAL team = 0" is::
 
         edited, report = concentrate(quotas_long, 'CENTRAL6-MIGRATION',
-                                     scope={'st1_sales_type': 'Migration'})
+                                     scope={'sales_motion': 'Migration'})
 
     This is also the "route 100% of a parent's quota to a single
     child" mode (issue #29) and the "concentrate a group onto one
@@ -1823,13 +1823,13 @@ def fit_constraints(
     #69): per-sales_type totals AND a product-group total — two
     different cuts of the same cell matrix, jointly:
 
-        edited, cells = fit_constraints(q, 'EAST2_1', [
-            {'scope': {'st1_sales_type': 'Expansion/Upgrade'},
+        edited, cells = fit_constraints(q, 'EAST_T1', [
+            {'scope': {'sales_motion': 'Expansion/Upgrade'},
              'total': 2_451_246},
-            {'scope': {'st1_sales_type': 'Migration'},
+            {'scope': {'sales_motion': 'Migration'},
              'total': 200_000},
-            {'scope': {'st1_sales_type': 'New'}, 'total': 1_818_789},
-            {'scope': {'base_product_r4f': DC_PRODUCTS},
+            {'scope': {'sales_motion': 'New'}, 'total': 1_818_789},
+            {'scope': {'product_line': ONPREM_PRODUCTS},
              'total': 163_779.42},
         ])
 
@@ -1837,7 +1837,7 @@ def fit_constraints(
     node's cells — cyclically rescale each constraint's cell set to
     its total until every constraint holds within `tolerance`
     dollars. The fit moves money BETWEEN cuts only where they cross
-    (DC <-> Cloud within each sales type), preserves the baseline
+    (OnPrem <-> Cloud within each sales type), preserves the baseline
     mix inside every intersection, and keeps zero-baseline cells at
     zero (support-preserving). Scope values may be scalars or
     collections; constraints may overlap arbitrarily — that's the
@@ -1851,7 +1851,7 @@ def fit_constraints(
 
     Infeasibility is LOUD (the issue's second ask): if the residual
     exceeds `tolerance` after `max_iter` sweeps, a ValueError lists
-    every constraint's achieved vs requested — "the DC total exceeds
+    every constraint's achieved vs requested — "the OnPrem total exceeds
     what the sales-type totals can supply" becomes explicit
     arithmetic. A constraint whose matched cells hold $0 baseline
     also raises (nothing to scale — seed the cells first).
@@ -1999,7 +1999,7 @@ def transfer(
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Cell-matched dollar move between two nodes (issue #68): "move
-    $250,000 of DC business from rep A to rep B" — where the money
+    $250,000 of OnPrem business from rep A to rep B" — where the money
     must stay in the SAME cell (sales type x product x quarter) on
     both sides. The missing fourth member of the move family:
 
@@ -2031,12 +2031,12 @@ def transfer(
         reverse (dst -> src, scope then applying to dst's cells).
     to_total : float
         Alternative to amount: the POST-move total of src's eligible
-        cells ("EAST2_1 DC must end at 163,779.42") —
+        cells ("EAST_T1 OnPrem must end at 163,779.42") —
         amount = eligible_total - to_total.
     scope : Optional[Dict[str, Any]]
         Column=value filters choosing src's ELIGIBLE cells. Values
         may be scalars or collections
-        ({'base_product_r4f': DC_PRODUCTS} with a list works).
+        ({'product_line': ONPREM_PRODUCTS} with a list works).
     match_on : Optional[List[str]]
         Columns identifying "the identical cell" on dst. Defaults to
         the cascade keys — right whenever src and dst share cascades.
@@ -2451,7 +2451,7 @@ def reallocate(
         edited, report = reallocate(
             quotas_long, sources=['r1', 'r2'], fraction=0.75,
             weights={'r3': 0.6, 'r4': 0.4},
-            scope={'base_product_r4f': 'Cloud'})
+            scope={'product_line': 'Cloud'})
 
     `redistribute(x, ...)` is exactly `reallocate([x], fraction=1.0,
     ...)` (pinned by test). Thin sugar over apply_pins like its
@@ -2620,11 +2620,11 @@ def resplit_by_metric(
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """
     Re-split `node`'s CHILDREN proportional to a carried metric column
-    (issue #57): "re-split this team's Migration by dc_seats" is::
+    (issue #57): "re-split this team's Migration by onprem_seats" is::
 
         edited, report = resplit_by_metric(
-            quotas_long, 'CENTRAL6-MIGRATION', 'dc_seats',
-            scope={'st1_sales_type': 'Migration'})
+            quotas_long, 'CENTRAL6-MIGRATION', 'onprem_seats',
+            scope={'sales_motion': 'Migration'})
 
     Per cascade slice: each child's weight is the SUM of `metric` over
     its descendant leaves (the metric must be ON the frame — carry it

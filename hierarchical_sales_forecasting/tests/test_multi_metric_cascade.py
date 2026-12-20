@@ -338,18 +338,18 @@ def test_suggest_weights_keeps_user_direction():
     rng = np.random.default_rng(42)
     n = 100
     cloud = rng.uniform(10, 200, n)
-    dc    = rng.uniform(0, 100, n)
+    onprem    = rng.uniform(0, 100, n)
     exp_  = rng.uniform(0, 500_000, n)
-    acv = 2000 * cloud - 1500 * dc - 0.3 * exp_ + rng.normal(0, 50_000, n)
+    acv = 2000 * cloud - 1500 * onprem - 0.3 * exp_ + rng.normal(0, 50_000, n)
 
     df = pd.DataFrame({
         'NetNewACV_4Q_sum':  acv,
         'CloudSeats_4Q_sum': cloud,
-        'DCSeats_4Q_sum':    dc,
+        'OnPremSeats_4Q_sum':    onprem,
         'LTM_ExpansionSpent': exp_,
     })
 
-    # User says DC seats are PROPORTIONAL even though data clearly disagrees.
+    # User says OnPrem seats are PROPORTIONAL even though data clearly disagrees.
     # The package should warn and KEEP the user's direction.
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter("always")
@@ -359,30 +359,30 @@ def test_suggest_weights_keeps_user_direction():
             candidate_metrics=[
                 {'name': 'CloudSeats', 'column': 'CloudSeats_4Q_sum',
                  'direction': 'proportional', 'lookback': 4},
-                {'name': 'DCSeats', 'column': 'DCSeats_4Q_sum',
+                {'name': 'OnPremSeats', 'column': 'OnPremSeats_4Q_sum',
                  'direction': 'proportional', 'lookback': 4},  # user is "wrong"
                 {'name': 'ExpansionSpent', 'column': 'LTM_ExpansionSpent',
                  'columns': ['LTM_ExpansionSpent'],
                  'direction': 'inverse', 'lookback': 1},
             ],
         )
-        dc_warning = any(
-            'DCSeats' in str(warning.message) for warning in w
+        onprem_warning = any(
+            'OnPremSeats' in str(warning.message) for warning in w
         )
 
     by_name = {s.name: s for s in suggestions}
     print(f"  CloudSeats direction = {by_name['CloudSeats'].direction} "
           f"(user said proportional, data agrees)")
-    print(f"  DCSeats    direction = {by_name['DCSeats'].direction} "
+    print(f"  OnPremSeats    direction = {by_name['OnPremSeats'].direction} "
           f"(user said proportional, data DISAGREES; warning fired? "
-          f"{'yes' if dc_warning else 'no'})")
+          f"{'yes' if onprem_warning else 'no'})")
     print(f"  ExpansionSpent direction = {by_name['ExpansionSpent'].direction} "
           f"(user said inverse, data agrees)")
 
     assert by_name['CloudSeats'].direction == 'proportional'
-    assert by_name['DCSeats'].direction == 'proportional'  # preserved!
+    assert by_name['OnPremSeats'].direction == 'proportional'  # preserved!
     assert by_name['ExpansionSpent'].direction == 'inverse'
-    assert dc_warning  # warning fired
+    assert onprem_warning  # warning fired
 
 
 def test_suggest_weights_requires_direction():
@@ -410,25 +410,25 @@ def test_suggest_directions_and_weights_still_available():
     rng = np.random.default_rng(42)
     n = 100
     cloud = rng.uniform(10, 200, n)
-    dc    = rng.uniform(0, 100, n)
-    acv = 2000 * cloud - 1500 * dc + rng.normal(0, 50_000, n)
+    onprem    = rng.uniform(0, 100, n)
+    acv = 2000 * cloud - 1500 * onprem + rng.normal(0, 50_000, n)
     df = pd.DataFrame({
         'target': acv,
         'CloudSeats_4Q_sum': cloud,
-        'DCSeats_4Q_sum': dc,
+        'OnPremSeats_4Q_sum': onprem,
     })
     sugg, _ = MetricSpec.suggest_directions_and_weights(
         df, target_column='target',
         candidate_metrics=[
             {'name': 'CloudSeats', 'column': 'CloudSeats_4Q_sum'},
-            {'name': 'DCSeats',    'column': 'DCSeats_4Q_sum'},
+            {'name': 'OnPremSeats',    'column': 'OnPremSeats_4Q_sum'},
         ],
     )
     by = {s.name: s for s in sugg}
     print(f"  CloudSeats inferred direction: {by['CloudSeats'].direction}")
-    print(f"  DCSeats    inferred direction: {by['DCSeats'].direction}")
+    print(f"  OnPremSeats    inferred direction: {by['OnPremSeats'].direction}")
     assert by['CloudSeats'].direction == 'proportional'
-    assert by['DCSeats'].direction == 'inverse'
+    assert by['OnPremSeats'].direction == 'inverse'
 
 
 # ----------------------------------------------------------------------
@@ -498,7 +498,7 @@ def test_end_to_end_with_synthetic_csv():
     metrics_cols = [
         'Q1_NetNewACV', 'Q2_NetNewACV', 'Q3_NetNewACV', 'Q4_NetNewACV',
         'Q1_CloudSeats', 'Q2_CloudSeats', 'Q3_CloudSeats', 'Q4_CloudSeats',
-        'Q1_DCSeats', 'Q2_DCSeats', 'Q3_DCSeats', 'Q4_DCSeats',
+        'Q1_OnPremSeats', 'Q2_OnPremSeats', 'Q3_OnPremSeats', 'Q4_OnPremSeats',
         'LTM_ExpansionSpent', 'Current_Pipeline',
     ]
     h = SalesHierarchy()
@@ -513,7 +513,7 @@ def test_end_to_end_with_synthetic_csv():
         candidate_metrics=[
             {'name': 'CloudSeats', 'column': 'CloudSeats_4Q_sum',
              'direction': 'proportional', 'lookback': 4},
-            {'name': 'DCSeats', 'column': 'DCSeats_4Q_sum',
+            {'name': 'OnPremSeats', 'column': 'OnPremSeats_4Q_sum',
              'direction': 'inverse', 'lookback': 4},
             {'name': 'ExpansionSpent', 'column': 'LTM_ExpansionSpent',
              'columns': ['LTM_ExpansionSpent'],
@@ -714,23 +714,23 @@ def test_cro_override_wins_over_gate():
 # ----------------------------------------------------------------------
 # Issue #12 fixtures — 4-level hierarchy (regional > sub-region > team >
 # territory) mirroring the Enterprise_AMER report, with one fully-gated
-# team (West1: all territories have 0 DC seats).
+# team (West1: all territories have 0 OnPrem seats).
 # ----------------------------------------------------------------------
 def _issue12_hierarchy(all_gated=False):
-    dc = 0 if all_gated else 1
+    onprem = 0 if all_gated else 1
     df = pd.DataFrame({
         'Regional':  ['Enterprise_AMER'] * 8,
         'SubRegion': ['West'] * 5 + ['East'] * 3,
         'Team':      ['West1', 'West1', 'West2', 'West3', 'West3',
                       'East2', 'East2', 'East6'],
-        'Territory': ['West1_1', 'West1_2', 'West2_1', 'West3_1', 'West3_2',
-                      'East2_1', 'East2_6', 'East6_2'],
+        'Territory': ['West1-T1', 'West1-T2', 'West2-T1', 'West3-T1', 'West3-T2',
+                      'East2-T1', 'East2-T6', 'East6-T2'],
         'Q1_Revenue': [100_000] * 8,
         'Q2_Revenue': [100_000] * 8,
-        'DC_Seats':   [0, 0, 40 * dc, 25 * dc, 25 * dc,
-                       30 * dc, 30 * dc, 50 * dc],  # West1 fully gated
+        'OnPrem_Seats':   [0, 0, 40 * onprem, 25 * onprem, 25 * onprem,
+                       30 * onprem, 30 * onprem, 50 * onprem],  # West1 fully gated
     })
-    cols = ['Q1_Revenue', 'Q2_Revenue', 'DC_Seats']
+    cols = ['Q1_Revenue', 'Q2_Revenue', 'OnPrem_Seats']
     return _build_simple_hierarchy(
         df, ['Regional', 'SubRegion', 'Team', 'Territory'], cols)
 
@@ -745,7 +745,7 @@ def _depth_sums(cascader, quotas):
 
 _ISSUE12_METRICS = [MetricSpec('Revenue', direction='proportional',
                                weight=1.0, lookback=2)]
-_ISSUE12_GATES = [MetricSpec('DC_Seats', columns=['DC_Seats'])]
+_ISSUE12_GATES = [MetricSpec('OnPrem_Seats', columns=['OnPrem_Seats'])]
 
 
 # ----------------------------------------------------------------------
@@ -770,7 +770,7 @@ def test_issue12_gated_subtree_reconciles_at_every_depth():
         assert abs(sums[d] - target) < 0.01, f"depth {d} does not reconcile"
     # West1 (fully gated) gets $0; its share went to sibling teams
     assert quotas['West1'] == 0.0
-    assert quotas['West1_1'] == 0.0 and quotas['West1_2'] == 0.0
+    assert quotas['West1-T1'] == 0.0 and quotas['West1-T2'] == 0.0
     assert quotas['West2'] > 0 and quotas['West3'] > 0
     # reconciliation_report agrees (strict mode must not raise)
     report = cascader.reconciliation_report(quotas, target=target, strict=True)
@@ -786,7 +786,7 @@ def test_issue12_fully_gated_root_redistributes():
     print("TEST 19: Issue #12 — fully-gated root (0 eligible reps anywhere) "
           "still lands the target on ICs")
     print(SEPARATOR)
-    h = _issue12_hierarchy(all_gated=True)  # NO territory has DC seats
+    h = _issue12_hierarchy(all_gated=True)  # NO territory has OnPrem seats
     cascader = QuotaCascader(h)
     target = 100_000.0
     quotas = cascader.cascade_quota(

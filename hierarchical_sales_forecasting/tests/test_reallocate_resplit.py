@@ -30,13 +30,13 @@ KW = [MetricSpec('kw', direction='proportional', weight=1.0,
 def _quotas():
     hdf = pd.DataFrame([dict(region='EMEA', team='T1', rep=f'r{i+1}',
                              kw=[100, 200, 300, 400][i],
-                             dc=[9, 1, 4, 2][i]) for i in range(4)])
+                             onprem=[9, 1, 4, 2][i]) for i in range(4)])
     targets = pd.DataFrame([dict(region='EMEA', fiscal_quarter=fq,
                                  tgt=1_000_000.0) for fq in (1, 2)])
     q, _ = cascade_many(hdf, targets, group_keys=['region'],
                         target_col='tgt',
                         taxonomy=['region', 'team', 'rep'], metrics=KW,
-                        hedge_multiplier=1.1, metadata_cols=['dc'])
+                        hedge_multiplier=1.1, metadata_cols=['onprem'])
     return q
 
 
@@ -123,18 +123,18 @@ def test_modes_and_validation():
 # ----------------------------------------------------------------------
 def test_resplit_equivalence():
     print(f"\n\n{SEPARATOR}")
-    print("TEST 4: resplit T1 by dc == per-cascade scoped pin "
+    print("TEST 4: resplit T1 by onprem == per-cascade scoped pin "
           "composition; reconcile clean")
     print(SEPARATOR)
     q = _quotas()
-    out, rep = resplit_by_metric(q, 'T1', 'dc')
+    out, rep = resplit_by_metric(q, 'T1', 'onprem')
     ix0 = q.set_index(['node_id', 'fiscal_quarter'])
-    dc = [9, 1, 4, 2]
+    onprem = [9, 1, 4, 2]
     pins = []
     for fq in (1, 2):
         t1 = float(ix0.loc[('T1', fq), 'base_quota'])
         for i in range(4):
-            pins.append(Pin(f'r{i+1}', t1 * dc[i] / 16,
+            pins.append(Pin(f'r{i+1}', t1 * onprem[i] / 16,
                             scope={'fiscal_quarter': fq}))
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
@@ -160,7 +160,7 @@ def test_resplit_freeze_and_errors():
           "missing metric errors helpfully")
     print(SEPARATOR)
     q = _quotas()
-    out, rep = resplit_by_metric(q, 'T1', 'dc', freeze_nodes=['r2'])
+    out, rep = resplit_by_metric(q, 'T1', 'onprem', freeze_nodes=['r2'])
     ix = out.set_index(['node_id', 'fiscal_quarter'])
     q0 = q.set_index(['node_id', 'fiscal_quarter'])
     assert abs(ix.loc[('r2', 1), 'base_quota']
@@ -176,7 +176,7 @@ def test_resplit_freeze_and_errors():
     except ValueError as e:
         assert 'metadata_cols' in str(e)
     try:
-        resplit_by_metric(q, 'r1', 'dc')     # leaf: nothing to re-split
+        resplit_by_metric(q, 'r1', 'onprem')     # leaf: nothing to re-split
         raise AssertionError('expected ValueError')
     except ValueError as e:
         assert 'no children' in str(e) or 're-split' in str(e)

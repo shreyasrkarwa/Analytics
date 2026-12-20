@@ -136,9 +136,9 @@ def test_depth_conservation_jagged():
     print(SEPARATOR)
     q, _ = _quotas()
     f = reconcile(q)
-    dc = f[f.check == 'depth_conservation']
-    assert len(dc) == 4                     # depths 1,2 x 2 quarters
-    assert dc['ok'].all() and dc['node_id'].isna().all()
+    onprem = f[f.check == 'depth_conservation']
+    assert len(onprem) == 4                     # depths 1,2 x 2 quarters
+    assert onprem['ok'].all() and onprem['node_id'].isna().all()
     # jagged, hand-built: A -> {B -> D/E, C} — C is a LEAF at depth 1,
     # so a naive "d1 total == d2 total" audit would scream (100 vs 60)
     qj = pd.DataFrame([
@@ -149,10 +149,10 @@ def test_depth_conservation_jagged():
         dict(node_id='E', parent='B', depth=2, base_quota=30.0)])
     fj = reconcile(qj)
     assert fj['ok'].all()                   # naive d1==d2 would fail:
-    dcj = fj[fj.check == 'depth_conservation'].set_index('depth')
+    opj = fj[fj.check == 'depth_conservation'].set_index('depth')
     # depth 2 compares against B only (C has no children)
-    assert abs(dcj.loc[2, 'expected'] - 60.0) < 0.05
-    assert abs(dcj.loc[1, 'expected'] - 100.0) < 0.05
+    assert abs(opj.loc[2, 'expected'] - 60.0) < 0.05
+    assert abs(opj.loc[1, 'expected'] - 100.0) < 0.05
     print("  uniform + jagged both clean; depth-2 expected excludes "
           "the depth-1 leaf")
 

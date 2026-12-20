@@ -1,4 +1,4 @@
-Global,Region,RVP,Director,Manager,IC,Q1_NetNewACV,Q2_NetNewACV,Q3_NetNewACV,Q4_NetNewACV,Q1_CloudSeats,Q2_CloudSeats,Q3_CloudSeats,Q4_CloudSeats,Q1_DCSeats,Q2_DCSeats,Q3_DCSeats,Q4_DCSeats,LTM_ExpansionSpent,Current_Pipeline,NetNewACV_4Q_sum,CloudSeats_4Q_sum,DCSeats_4Q_sum
+Global,Region,RVP,Director,Manager,IC,Q1_NetNewACV,Q2_NetNewACV,Q3_NetNewACV,Q4_NetNewACV,Q1_CloudSeats,Q2_CloudSeats,Q3_CloudSeats,Q4_CloudSeats,Q1_OnPremSeats,Q2_OnPremSeats,Q3_OnPremSeats,Q4_OnPremSeats,LTM_ExpansionSpent,Current_Pipeline,NetNewACV_4Q_sum,CloudSeats_4Q_sum,OnPremSeats_4Q_sum
 Global_Corp,NA,RVP_NA_1,Dir_RVP_NA_1_1,Mgr_Dir_RVP_NA_1_1_1,IC_Mgr_Dir_RVP_NA_1_1_1_1,130099.71,105137.73,125973.34,197962.17,26,13,20,39,55,61,41,26,227296.8,527577.41,559172.94,98,183
 Global_Corp,NA,RVP_NA_1,Dir_RVP_NA_1_1,Mgr_Dir_RVP_NA_1_1_1,IC_Mgr_Dir_RVP_NA_1_1_1_2,150728.03,200455.94,106382.82,261672.26,23,41,28,36,42,51,48,40,164006.83,490325.88,719239.04,128,181
 Global_Corp,NA,RVP_NA_1,Dir_RVP_NA_1_1,Mgr_Dir_RVP_NA_1_1_1,IC_Mgr_Dir_RVP_NA_1_1_1_3,205970.66,190424.48,256231.81,309943.52,43,31,49,54,40,30,33,42,221683.52,906274.09,962570.47,177,145

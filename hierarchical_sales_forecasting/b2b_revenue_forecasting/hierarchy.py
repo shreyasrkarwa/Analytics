@@ -189,7 +189,7 @@ class SalesHierarchy:
 
             "suffix" (default)
                 The deeper duplicate is renamed to
-                '<value>__<level_column>' (e.g., 'T1__node_5_rep_no'),
+                '<value>__<level_column>' (e.g., 'T1__l5_rep_id'),
                 the edge is kept, and a single summary warning is
                 emitted listing examples. Deterministic, so the same
                 value renames identically across rows. Non-colliding

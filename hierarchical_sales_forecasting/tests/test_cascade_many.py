@@ -22,13 +22,13 @@ SEPARATOR = "=" * 90
 
 TAXONOMY = ['regional', 'sub_region', 'team', 'territory']
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
-                 columns=['knowledge_workers'])]
+                 columns=['employee_count'])]
 
 
 def _hierarchy_df():
     """Two products x two regionals, 4 territories each."""
     rows = []
-    for product in ['Jira', 'Confluence']:
+    for product in ['ProductC', 'ProductB']:
         for regional in ['Ent_AMER', 'Ent_EMEA']:
             for i, (sub, team) in enumerate(
                     [('W', 'W1'), ('W', 'W2'), ('E', 'E1'), ('E', 'E2')]):
@@ -38,8 +38,8 @@ def _hierarchy_df():
                     sub_region=f"{regional}_{sub}",
                     team=f"{regional}_{team}",
                     territory=f"{regional}_{team}_{product[:1]}{i}",
-                    knowledge_workers=100 + 50 * i,
-                    dc_seats=(0 if (product == 'Jira' and regional == 'Ent_EMEA')
+                    employee_count=100 + 50 * i,
+                    onprem_seats=(0 if (product == 'ProductC' and regional == 'Ent_EMEA')
                               else 10 + i),
                 ))
     return pd.DataFrame(rows)
@@ -47,7 +47,7 @@ def _hierarchy_df():
 
 def _target_df():
     rows = []
-    for product in ['Jira', 'Confluence']:
+    for product in ['ProductC', 'ProductB']:
         for regional in ['Ent_AMER', 'Ent_EMEA']:
             for quarter in [1, 2]:
                 rows.append(dict(base_product=product, regional=regional,
@@ -93,7 +93,7 @@ def test_batch_end_to_end_reconciles():
             f"{keys}: {per_depth.to_dict()} vs {target}"
     print("  every cascade reconciles: sum(base_quota @ depth d) == target")
     # Weights table tagged per combination
-    assert set(weights['base_product']) == {'Jira', 'Confluence'}
+    assert set(weights['base_product']) == {'ProductC', 'ProductB'}
     print(f"  weights_long rows: {len(weights)} (1 metric x 4 combos)")
     assert len(weights) == 4
 
@@ -111,7 +111,7 @@ def test_quarters_share_prepared_group():
         group_keys=GROUP_KEYS, target_col='nn_acv_target',
         taxonomy=TAXONOMY, metrics=KW,
     )
-    combo = quotas[(quotas.base_product == 'Confluence')
+    combo = quotas[(quotas.base_product == 'ProductB')
                    & (quotas.regional == 'Ent_AMER')
                    & quotas.is_leaf]
     q1 = combo[combo.fiscal_quarter == 1].set_index('node_id')['cascaded_quota']
@@ -126,24 +126,24 @@ def test_quarters_share_prepared_group():
 # ----------------------------------------------------------------------
 def test_gates_and_fully_gated_combo():
     print(f"\n\n{SEPARATOR}")
-    print("TEST 3: gate metrics flow through; the fully-gated Jira/EMEA "
+    print("TEST 3: gate metrics flow through; the fully-gated ProductC/EMEA "
           "combo still lands its target (gate_fallback default)")
     print(SEPARATOR)
     quotas, _ = cascade_many(
         _hierarchy_df(), _target_df(),
         group_keys=GROUP_KEYS, target_col='nn_acv_target',
         taxonomy=TAXONOMY, metrics=KW,
-        gate_metrics=[MetricSpec('dc', columns=['dc_seats'])],
+        gate_metrics=[MetricSpec('onprem', columns=['onprem_seats'])],
     )
-    gated_combo = quotas[(quotas.base_product == 'Jira')
+    gated_combo = quotas[(quotas.base_product == 'ProductC')
                          & (quotas.regional == 'Ent_EMEA')
                          & (quotas.fiscal_quarter == 1)]
     per_depth = gated_combo.groupby('depth')['base_quota'].sum()
-    print(f"  Jira/EMEA (all dc_seats=0) per-depth sums:\n{per_depth.to_string()}")
+    print(f"  ProductC/EMEA (all onprem_seats=0) per-depth sums:\n{per_depth.to_string()}")
     assert (abs(per_depth - 1_000_000.0) < 0.05).all()
     assert bool(gated_combo['gate_relaxed'].any())
-    # A normally-gated combo is untouched: AMER territories with dc pass
-    amer = quotas[(quotas.base_product == 'Jira')
+    # A normally-gated combo is untouched: AMER territories with onprem pass
+    amer = quotas[(quotas.base_product == 'ProductC')
                   & (quotas.regional == 'Ent_AMER')
                   & (quotas.fiscal_quarter == 1)]
     assert not amer.get('gate_relaxed', pd.Series(dtype=bool)).any()
@@ -158,10 +158,10 @@ def test_weights_modes():
     print(SEPARATOR)
     hdf = _hierarchy_df()
     cfg = dict(
-        target_column='knowledge_workers',
-        candidate_metrics=[{'name': 'dc_seats', 'column': 'dc_seats',
+        target_column='employee_count',
+        candidate_metrics=[{'name': 'onprem_seats', 'column': 'onprem_seats',
                             'direction': 'proportional', 'lookback': 1,
-                            'columns': ['dc_seats']}],
+                            'columns': ['onprem_seats']}],
         warn_on_direction_mismatch=False,
         # This test demonstrates per-group WEIGHT VARIATION, which needs
         # the zero-on-degenerate path; since v0.12.0 (issue #33) the
@@ -185,7 +185,7 @@ def test_weights_modes():
     print(f"  global: {gw} distinct weight value(s) across combos (expected 1)")
     print(f"  per_group weights by combo:\n{pw.to_string()}")
     assert gw == 1
-    # Per-group must differ somewhere (Jira/EMEA slice has all-zero dc_seats)
+    # Per-group must differ somewhere (ProductC/EMEA slice has all-zero onprem_seats)
     assert pw.nunique() > 1
 
 
@@ -198,7 +198,7 @@ def test_on_error_modes():
           "warning (default) or raises (on_error='raise')")
     print(SEPARATOR)
     bad_targets = pd.concat([_target_df(), pd.DataFrame([
-        dict(base_product='Bitbucket', regional='Ent_APAC',
+        dict(base_product='ProductA', regional='Ent_APAC',
              fiscal_quarter=1, nn_acv_target=500_000.0),
     ])], ignore_index=True)
     with warnings.catch_warnings(record=True) as wlog:
@@ -209,7 +209,7 @@ def test_on_error_modes():
             taxonomy=TAXONOMY, metrics=KW,
         )
     msgs = [str(w.message) for w in wlog]
-    assert any('Bitbucket' in m and 'skipped' in m for m in msgs)
+    assert any('ProductA' in m and 'skipped' in m for m in msgs)
     assert quotas.groupby(GROUP_KEYS + ['fiscal_quarter']).ngroups == 8
     print("  skip mode: 8 good cascades completed, 1 warned + skipped")
     try:
@@ -231,11 +231,11 @@ def test_dirty_data_healed_inside_batch():
     print(SEPARATOR)
     hdf = _hierarchy_df()
     dirty = pd.DataFrame([dict(
-        base_product='Jira', regional='Ent_AMER',
+        base_product='ProductC', regional='Ent_AMER',
         sub_region='Ent_AMER_W', team='Ent_AMER_W1',
         territory='Ent_AMER_W1',            # == team -> self-loop pre-0.6.0
-        knowledge_workers='1,000',           # string -> silent 0 pre-0.6.1
-        dc_seats=5,
+        employee_count='1,000',           # string -> silent 0 pre-0.6.1
+        onprem_seats=5,
     )])
     hdf = pd.concat([hdf, dirty], ignore_index=True)
     with warnings.catch_warnings(record=True):
@@ -245,7 +245,7 @@ def test_dirty_data_healed_inside_batch():
             group_keys=GROUP_KEYS, target_col='nn_acv_target',
             taxonomy=TAXONOMY, metrics=KW,
         )
-    combo = quotas[(quotas.base_product == 'Jira')
+    combo = quotas[(quotas.base_product == 'ProductC')
                    & (quotas.regional == 'Ent_AMER')
                    & (quotas.fiscal_quarter == 1)]
     renamed = combo[combo.node_id == 'Ent_AMER_W1__territory']

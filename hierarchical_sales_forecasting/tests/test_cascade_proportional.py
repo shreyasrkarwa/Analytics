@@ -25,8 +25,8 @@ def _h(rows):
     return h
 
 
-N2 = [dict(regional='EMEA', team='T1', rep='r1', dc_seats=300, cloud=100),
-      dict(regional='EMEA', team='T1', rep='r2', dc_seats=700, cloud=100)]
+N2 = [dict(regional='EMEA', team='T1', rep='r1', onprem_seats=300, cloud=100),
+      dict(regional='EMEA', team='T1', rep='r2', onprem_seats=700, cloud=100)]
 
 
 # ----------------------------------------------------------------------
@@ -34,13 +34,13 @@ N2 = [dict(regional='EMEA', team='T1', rep='r1', dc_seats=300, cloud=100),
 # ----------------------------------------------------------------------
 def test_single_metric_one_liner():
     print(SEPARATOR)
-    print("TEST 1: cascade_proportional(metric='dc_seats') — deterministic "
+    print("TEST 1: cascade_proportional(metric='onprem_seats') — deterministic "
           "at n=2, no statistics, no warnings")
     print(SEPARATOR)
     c = QuotaCascader(_h(N2))
     with warnings.catch_warnings():
         warnings.simplefilter('error')          # any warning fails the test
-        q = c.cascade_proportional('EMEA', 1_000_000.0, metric='dc_seats',
+        q = c.cascade_proportional('EMEA', 1_000_000.0, metric='onprem_seats',
                                    verbose=False)
     print(f"  r1: ${q['r1']:,.2f} (30% of seats) · r2: ${q['r2']:,.2f}")
     assert abs(q['r1'] - 300_000.0) < 0.01
@@ -49,8 +49,8 @@ def test_single_metric_one_liner():
     # Option A, which has always worked)
     c2 = QuotaCascader(_h(N2))
     q2 = c2.cascade_quota('EMEA', 1_000_000.0, metrics=[
-        MetricSpec('dc_seats', direction='proportional', weight=1.0,
-                   columns=['dc_seats'])], verbose=False)
+        MetricSpec('onprem_seats', direction='proportional', weight=1.0,
+                   columns=['onprem_seats'])], verbose=False)
     assert q == q2
 
 
@@ -59,14 +59,14 @@ def test_single_metric_one_liner():
 # ----------------------------------------------------------------------
 def test_blend_equivalence():
     print(f"\n\n{SEPARATOR}")
-    print("TEST 2: metrics={'dc_seats': 1.0, 'cloud': 0.5} == manual "
+    print("TEST 2: metrics={'onprem_seats': 1.0, 'cloud': 0.5} == manual "
           "fixed-weight specs")
     print(SEPARATOR)
     q = QuotaCascader(_h(N2)).cascade_proportional(
-        'EMEA', 1_000_000.0, metrics={'dc_seats': 1.0, 'cloud': 0.5},
+        'EMEA', 1_000_000.0, metrics={'onprem_seats': 1.0, 'cloud': 0.5},
         verbose=False)
     q2 = QuotaCascader(_h(N2)).cascade_quota('EMEA', 1_000_000.0, metrics=[
-        MetricSpec('dc_seats', direction='proportional', weight=1.0),
+        MetricSpec('onprem_seats', direction='proportional', weight=1.0),
         MetricSpec('cloud', direction='proportional', weight=0.5)],
         verbose=False)
     assert q == q2
@@ -83,12 +83,12 @@ def test_kwargs_passthrough():
     print(f"\n\n{SEPARATOR}")
     print("TEST 3: gates + HedgeByDepth + reconciliation flow through")
     print(SEPARATOR)
-    rows = N2 + [dict(regional='EMEA', team='T2', rep='r3', dc_seats=0,
+    rows = N2 + [dict(regional='EMEA', team='T2', rep='r3', onprem_seats=0,
                       cloud=500)]
     c = QuotaCascader(_h(rows))
     q = c.cascade_proportional(
         'EMEA', 1_000_000.0, metric='cloud',
-        gate_metrics=[MetricSpec('dc_seats', columns=['dc_seats'])],
+        gate_metrics=[MetricSpec('onprem_seats', columns=['onprem_seats'])],
         hedge_multiplier=HedgeByDepth(from_leaves={1: 1.10}),
         verbose=False)
     assert q['r3'] == 0.0 and 'r3' in c.gated_nodes        # gated
@@ -126,7 +126,7 @@ def test_inverse_and_validation():
     print("TEST 5: inverse direction · argument validation")
     print(SEPARATOR)
     c = QuotaCascader(_h(N2))
-    q = c.cascade_proportional('EMEA', 1_000_000.0, metric='dc_seats',
+    q = c.cascade_proportional('EMEA', 1_000_000.0, metric='onprem_seats',
                                direction='inverse', verbose=False)
     assert q['r1'] > q['r2']            # fewer seats -> bigger share
     print(f"  inverse: r1 ${q['r1']:,.2f} > r2 ${q['r2']:,.2f}")

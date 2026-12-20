@@ -15,7 +15,7 @@ with open(ssrn_path, "w") as f:
 # Strip author details for JRPM
 # Lines 3 to 9 contain author info:
 # **Shreyas Karwa**
-# *Atlassian*
+# *<affiliation>*
 # **Date:** April 2026
 # *Disclaimer...*
 lines = content.split('\n')

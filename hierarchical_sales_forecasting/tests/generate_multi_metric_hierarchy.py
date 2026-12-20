@@ -4,8 +4,8 @@ Generate a synthetic multi-metric B2B hierarchy.
 Each IC carries 4 quarters of historical performance for several metrics:
   - NetNewACV       (the metric being cascaded; "proportional")
   - CloudSeats      (more cloud seats -> more NetNewACV; "proportional")
-  - DCSeats         (more on-prem / data-center seats -> LESS NetNewACV;
-                     "inverse" because DC accounts skew toward maintenance
+  - OnPremSeats         (more on-prem / data-center seats -> LESS NetNewACV;
+                     "inverse" because OnPrem accounts skew toward maintenance
                      rather than new ARR)
   - ExpansionSpent  (already-spent expansion dollars in the LTM -> LESS
                      headroom for new ACV; single LTM column, "inverse")
@@ -52,11 +52,11 @@ def generate_multi_metric_hierarchy():
                         q_cloud = [max(0, int(q / 5000 * np.random.uniform(0.6, 1.4)))
                                    for q in q_acv]
 
-                        # --- DCSeats: NEGATIVELY correlated with ACV
-                        # Stronger DC presence => more legacy work, less new ACV
+                        # --- OnPremSeats: NEGATIVELY correlated with ACV
+                        # Stronger OnPrem presence => more legacy work, less new ACV
                         # We invert the latent strength to drive this metric.
-                        dc_baseline = max(0, 60 - baseline_acv / 8000)
-                        q_dc = [max(0, int(dc_baseline * np.random.uniform(0.5, 1.5)))
+                        onprem_baseline = max(0, 60 - baseline_acv / 8000)
+                        q_onprem = [max(0, int(onprem_baseline * np.random.uniform(0.5, 1.5)))
                                 for _ in range(4)]
 
                         # --- ExpansionSpent (LTM): negatively correlated
@@ -88,10 +88,10 @@ def generate_multi_metric_hierarchy():
                             'Q3_CloudSeats': q_cloud[2],
                             'Q4_CloudSeats': q_cloud[3],
                             # Inverse signal #1
-                            'Q1_DCSeats': q_dc[0],
-                            'Q2_DCSeats': q_dc[1],
-                            'Q3_DCSeats': q_dc[2],
-                            'Q4_DCSeats': q_dc[3],
+                            'Q1_OnPremSeats': q_onprem[0],
+                            'Q2_OnPremSeats': q_onprem[1],
+                            'Q3_OnPremSeats': q_onprem[2],
+                            'Q4_OnPremSeats': q_onprem[3],
                             # Inverse signal #2 (single LTM column)
                             'LTM_ExpansionSpent': round(ltm_expansion, 2),
                             # For PipelineAdjuster compatibility
@@ -99,7 +99,7 @@ def generate_multi_metric_hierarchy():
                             # Aggregated convenience columns for suggest_from_data()
                             'NetNewACV_4Q_sum': round(sum(q_acv), 2),
                             'CloudSeats_4Q_sum': sum(q_cloud),
-                            'DCSeats_4Q_sum': sum(q_dc),
+                            'OnPremSeats_4Q_sum': sum(q_onprem),
                         })
 
     df = pd.DataFrame(rows)

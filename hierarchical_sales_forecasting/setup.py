@@ -6,7 +6,7 @@ long_description = (here / 'README.md').read_text(encoding='utf-8')
 
 setup(
     name='b2b-revenue-forecasting',
-    version='0.46.0',
+    version='0.46.1',
     description=('Hierarchical B2B quota cascading for RevOps: multi-metric '
                  'cascades with gates and per-depth hedges, batch planning '
                  'across every segment combination, conservation-guaranteed '
@@ -14,7 +14,7 @@ setup(
                  'first explainability and validation.'),
     long_description=long_description,
     long_description_content_type='text/markdown',
-    url='https://github.com/shreyasrkarwa/Analytics/tree/main/hierarchical_sales_forecasting',
+    url='https://github.com/shreyasrkarwa/Analytics/tree/master/hierarchical_sales_forecasting',
     author='Shreyas Karwa',
     classifiers=[
         'Development Status :: 4 - Beta',
@@ -39,6 +39,6 @@ setup(
     ],
     project_urls={
         'Bug Reports': 'https://github.com/shreyasrkarwa/Analytics/issues',
-        'Source': 'https://github.com/shreyasrkarwa/Analytics/tree/main/hierarchical_sales_forecasting',
+        'Source': 'https://github.com/shreyasrkarwa/Analytics/tree/master/hierarchical_sales_forecasting',
     },
 )

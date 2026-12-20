@@ -19,33 +19,33 @@ from b2b_revenue_forecasting import MetricSpec, cascade_many
 SEPARATOR = "=" * 90
 TAXONOMY = ['sales_type_regional', 'team', 'rep']
 KW = [MetricSpec('kw', direction='proportional', weight=1.0, columns=['kw'])]
-DC_GATE = [MetricSpec('dc_seats', columns=['dc_seats'])]
-GATE_POLICY = lambda g: (DC_GATE if g['st1_sales_type'] == 'Migration'
+ONPREM_GATE = [MetricSpec('onprem_seats', columns=['onprem_seats'])]
+GATE_POLICY = lambda g: (ONPREM_GATE if g['sales_motion'] == 'Migration'
                          else None)
 
 
 def _hierarchy_df():
-    """Identical structure per sales type; r2 has 0 dc_seats everywhere."""
+    """Identical structure per sales type; r2 has 0 onprem_seats everywhere."""
     rows = []
     for st in ['Migration', 'Expansion']:
         reg = f'{st}_EMEA'
-        for i, (kw, dc) in enumerate([(100, 10), (300, 0)]):
-            rows.append(dict(st1_sales_type=st, sales_type_regional=reg,
+        for i, (kw, onprem) in enumerate([(100, 10), (300, 0)]):
+            rows.append(dict(sales_motion=st, sales_type_regional=reg,
                              team=f'{reg}_T1', rep=f'{reg}_r{i+1}',
-                             kw=kw, dc_seats=dc))
+                             kw=kw, onprem_seats=onprem))
     return pd.DataFrame(rows)
 
 
 def _targets():
     return pd.DataFrame([
-        dict(st1_sales_type='Migration', sales_type_regional='Migration_EMEA',
+        dict(sales_motion='Migration', sales_type_regional='Migration_EMEA',
              q=1_000_000.0),
-        dict(st1_sales_type='Expansion', sales_type_regional='Expansion_EMEA',
+        dict(sales_motion='Expansion', sales_type_regional='Expansion_EMEA',
              q=1_000_000.0),
     ])
 
 
-GROUP_KEYS = ['st1_sales_type', 'sales_type_regional']
+GROUP_KEYS = ['sales_motion', 'sales_type_regional']
 
 
 def _run(gates, **kw):
@@ -62,12 +62,12 @@ def _run(gates, **kw):
 # ----------------------------------------------------------------------
 def test_callable_gates_migration_only():
     print(SEPARATOR)
-    print("TEST 1: callable policy — DC gate on Migration only")
+    print("TEST 1: callable policy — OnPrem gate on Migration only")
     print(SEPARATOR)
     quotas, _ = _run(GATE_POLICY)
-    mig = quotas[quotas.st1_sales_type == 'Migration'].set_index('node_id')
-    exp = quotas[quotas.st1_sales_type == 'Expansion'].set_index('node_id')
-    # Migration: r2 (0 dc) gated -> $0; r1 carries everything
+    mig = quotas[quotas.sales_motion == 'Migration'].set_index('node_id')
+    exp = quotas[quotas.sales_motion == 'Expansion'].set_index('node_id')
+    # Migration: r2 (0 onprem) gated -> $0; r1 carries everything
     assert mig.loc['Migration_EMEA_r2', 'cascaded_quota'] == 0.0
     assert abs(mig.loc['Migration_EMEA_r1', 'cascaded_quota']
                - 1_000_000.0) < 0.01
@@ -77,7 +77,7 @@ def test_callable_gates_migration_only():
                - 750_000.0) < 0.01
     assert 'is_gated' not in exp.columns or not exp['is_gated'].any()
     # Both combos conserve
-    for st, grp in quotas.groupby('st1_sales_type'):
+    for st, grp in quotas.groupby('sales_motion'):
         per_depth = grp.groupby('depth')['base_quota'].sum()
         assert (abs(per_depth - 1_000_000.0) < 0.05).all(), st
     print(f"  Migration r2 gated $0, r1 $1M · Expansion split 250k/750k · "
@@ -96,18 +96,18 @@ def test_equivalence_with_two_call_workaround():
     hdf, tdf = _hierarchy_df(), _targets()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        mig, _ = cascade_many(hdf, tdf[tdf.st1_sales_type == 'Migration'],
+        mig, _ = cascade_many(hdf, tdf[tdf.sales_motion == 'Migration'],
                               group_keys=GROUP_KEYS, target_col='q',
                               taxonomy=TAXONOMY, metrics=KW,
-                              gate_metrics=DC_GATE)
-        rest, _ = cascade_many(hdf, tdf[tdf.st1_sales_type == 'Expansion'],
+                              gate_metrics=ONPREM_GATE)
+        rest, _ = cascade_many(hdf, tdf[tdf.sales_motion == 'Expansion'],
                                group_keys=GROUP_KEYS, target_col='q',
                                taxonomy=TAXONOMY, metrics=KW,
                                gate_metrics=None)
     def normal(df):
-        return (df[['st1_sales_type', 'node_id', 'cascaded_quota',
+        return (df[['sales_motion', 'node_id', 'cascaded_quota',
                     'base_quota']]
-                .sort_values(['st1_sales_type', 'node_id'])
+                .sort_values(['sales_motion', 'node_id'])
                 .reset_index(drop=True))
     merged = normal(pd.concat([mig, rest], ignore_index=True))
     uni = normal(unified)
@@ -122,17 +122,17 @@ def test_mapping_and_none_policies():
     print(f"\n\n{SEPARATOR}")
     print("TEST 3: dict.get mapping recipe · always-None == no gates")
     print(SEPARATOR)
-    by_type = {'Migration': DC_GATE}
-    q_map, _ = _run(lambda g: by_type.get(g['st1_sales_type']))
+    by_type = {'Migration': ONPREM_GATE}
+    q_map, _ = _run(lambda g: by_type.get(g['sales_motion']))
     q_lam, _ = _run(GATE_POLICY)
     pd.testing.assert_frame_equal(
-        q_map.sort_values(['st1_sales_type', 'node_id']).reset_index(drop=True),
-        q_lam.sort_values(['st1_sales_type', 'node_id']).reset_index(drop=True))
+        q_map.sort_values(['sales_motion', 'node_id']).reset_index(drop=True),
+        q_lam.sort_values(['sales_motion', 'node_id']).reset_index(drop=True))
     q_none, _ = _run(lambda g: None)
     q_static_none, _ = _run(None)
     pd.testing.assert_frame_equal(
-        q_none.sort_values(['st1_sales_type', 'node_id']).reset_index(drop=True),
-        q_static_none.sort_values(['st1_sales_type', 'node_id']).reset_index(drop=True))
+        q_none.sort_values(['sales_motion', 'node_id']).reset_index(drop=True),
+        q_static_none.sort_values(['sales_motion', 'node_id']).reset_index(drop=True))
     print("  mapping recipe == lambda · always-None == gate_metrics=None")
 
 
@@ -150,12 +150,12 @@ def test_callable_errors():
             _hierarchy_df(), _targets(), group_keys=GROUP_KEYS,
             target_col='q', taxonomy=TAXONOMY, metrics=KW,
             gate_metrics=lambda g: ('not-a-list'
-                                    if g['st1_sales_type'] == 'Migration'
+                                    if g['sales_motion'] == 'Migration'
                                     else None),
             return_dropped=True)
     assert len(dropped) == 1
     assert 'must return a list of MetricSpec' in dropped['reason'].iloc[0]
-    assert set(quotas['st1_sales_type']) == {'Expansion'}
+    assert set(quotas['sales_motion']) == {'Expansion'}
     assert any('skipped' in str(w.message) for w in wlog)
     print(f"  bad return: combo dropped with reason "
           f"({dropped['reason'].iloc[0][:55]}...)")
@@ -177,9 +177,9 @@ def test_static_list_unchanged():
     print(f"\n\n{SEPARATOR}")
     print("TEST 5: plain list still gates every combination")
     print(SEPARATOR)
-    quotas, _ = _run(DC_GATE)
+    quotas, _ = _run(ONPREM_GATE)
     for st in ['Migration', 'Expansion']:
-        grp = quotas[quotas.st1_sales_type == st].set_index('node_id')
+        grp = quotas[quotas.sales_motion == st].set_index('node_id')
         assert grp.loc[f'{st}_EMEA_r2', 'cascaded_quota'] == 0.0, st
     print("  r2 gated in BOTH combos, as before")
 

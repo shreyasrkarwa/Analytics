@@ -103,7 +103,7 @@ taxonomy = ['Global', 'Region', 'RVP', 'Director', 'Manager', 'IC']
 metrics_cols = [
     'Q1_NetNewACV', 'Q2_NetNewACV', 'Q3_NetNewACV', 'Q4_NetNewACV',
     'Q1_CloudSeats', 'Q2_CloudSeats', 'Q3_CloudSeats', 'Q4_CloudSeats',
-    'Q1_DCSeats', 'Q2_DCSeats', 'Q3_DCSeats', 'Q4_DCSeats',
+    'Q1_OnPremSeats', 'Q2_OnPremSeats', 'Q3_OnPremSeats', 'Q4_OnPremSeats',
     'LTM_ExpansionSpent',
     'Q1_Has_Active_Cert', 'Q2_Has_Active_Cert',
     'Q3_Has_Active_Cert', 'Q4_Has_Active_Cert',
@@ -156,7 +156,7 @@ print("The package never overrides this from data.\n")
 declared_metrics = [
     MetricSpec('NetNewACV',       direction='proportional', weight=1.0, lookback=4),
     MetricSpec('CloudSeats',      direction='proportional', weight=1.0, lookback=4),
-    MetricSpec('DCSeats',         direction='inverse',      weight=1.0, lookback=4),
+    MetricSpec('OnPremSeats',         direction='inverse',      weight=1.0, lookback=4),
     MetricSpec('ExpansionSpent',  direction='inverse',      weight=1.0,
                columns=['LTM_ExpansionSpent']),
     MetricSpec('Has_Active_Cert', direction='proportional', weight=1.0, lookback=4),
@@ -193,7 +193,7 @@ df['Has_Cert_4Q_sum'] = (
 candidates = [
     {'name': 'CloudSeats',      'column': 'CloudSeats_4Q_sum',
      'direction': 'proportional', 'lookback': 4},
-    {'name': 'DCSeats',         'column': 'DCSeats_4Q_sum',
+    {'name': 'OnPremSeats',         'column': 'OnPremSeats_4Q_sum',
      'direction': 'inverse',      'lookback': 4},
     {'name': 'ExpansionSpent',  'column': 'LTM_ExpansionSpent',
      'columns': ['LTM_ExpansionSpent'],
@@ -234,17 +234,17 @@ else:
 # STEP 5 — Override a suggested weight where domain knowledge disagrees
 # ======================================================================
 section(5, "Override a suggested weight (Pattern A: mutate after suggestion)")
-print("Suppose DCSeats came back weak (0.067) but the RevOps team believes")
+print("Suppose OnPremSeats came back weak (0.067) but the RevOps team believes")
 print("it's a more important headwind than the data shows for next quarter")
 print("(maybe a known platform sunset). The analyst overrides just that")
 print("weight — the rest stay data-driven.\n")
 
 # Edit in place — suggested is a list of MetricSpec, fully mutable
 for s in suggested:
-    if s.name == 'DCSeats':
+    if s.name == 'OnPremSeats':
         before = s.weight
         s.weight = 0.4   # analyst's domain judgment
-        print(f"  DCSeats weight: {before:.3f} (suggested) -> {s.weight:.3f} (overridden)")
+        print(f"  OnPremSeats weight: {before:.3f} (suggested) -> {s.weight:.3f} (overridden)")
 
 # Pin the cascade target (NetNewACV) at the anchor weight of 1.0
 cascade_metrics = [
@@ -546,7 +546,7 @@ print(ic_rows[['node_id', 'Rep_Name', 'cascaded_quota']]
 # attrs['id_map'] with per-combination sanitized->original records.
 # Never parse the '__' suffix.
 # v0.19.2 (#16): metadata_cols carries METRIC columns too — list
-# knowledge_workers there and leaf rows emit its value even while an
+# employee_count there and leaf rows emit its value even while an
 # explicit MetricSpec uses the same column to drive the split; the
 # cascade numbers are identical either way.
 
@@ -694,13 +694,13 @@ print(f"  Open in any browser: file://{os.path.abspath(dashboard_path)}")
 # ======================================================================
 section(16, "Cascade with FORWARD-looking metrics + a hard gate")
 print("Forward-looking metrics: current installed seats (proportional),")
-print("knowledge workers per territory (proportional), LTM expansion")
+print("employees per territory (proportional), LTM expansion")
 print("spend (inverse — high spend dampens upside). Gate: unmigrated")
 print("seats == 0 means '$0 migration quota' — no white space, no target.\n")
 
 # Build a fresh hierarchy that ALSO ingests the new forward columns
 white_space_metrics_cols = metrics_cols + [
-    'Current_Seats_ProductX', 'Knowledge_Workers_Count', 'Unmigrated_Seats',
+    'Current_Seats_ProductX', 'Employee_Count', 'Unmigrated_Seats',
 ]
 hierarchy_ws = SalesHierarchy()
 hierarchy_ws.from_dataframe(
@@ -713,8 +713,8 @@ cascader_ws = QuotaCascader(hierarchy_ws)
 forward_metrics = [
     MetricSpec('Current_Seats_ProductX',  direction='proportional',
                weight=1.0, columns=['Current_Seats_ProductX']),
-    MetricSpec('Knowledge_Workers_Count', direction='proportional',
-               weight=0.7, columns=['Knowledge_Workers_Count']),
+    MetricSpec('Employee_Count', direction='proportional',
+               weight=0.7, columns=['Employee_Count']),
     MetricSpec('LTM_ExpansionSpent',      direction='inverse',
                weight=0.5, columns=['LTM_ExpansionSpent']),  # dampener
 ]
@@ -947,15 +947,15 @@ quotas_long, weights_long = cascade_many(
     # keys AND sub-target columns like fiscal_quarter, values verbatim
     # (#52) — evaluated per target row, so per-sales-type metric
     # routing is one mapping: metrics=lambda g: BY_TYPE.get(
-    # g['st1_sales_type']). (v0.31.1, #27:
-    # family/edition gate-bridges — Cloud inheriting DC entitlement —
+    # g['sales_motion']). (v0.31.1, #27:
+    # family/edition gate-bridges — Cloud inheriting OnPrem entitlement —
     # are a 6-line pandas bridge feeding this callable; see README
     # Recipes, pinned by test_family_bridge_recipe.py.)
-    #   gate_metrics=lambda g: DC_GATE if g['Region'] == 'NA' else None
+    #   gate_metrics=lambda g: ONPREM_GATE if g['Region'] == 'NA' else None
     # v0.19.0 (issue #35): metrics= accepts the same shape for MIXED
     # weight strategies — fix some combos' slates verbatim, let others
     # use suggest_config:
-    #   metrics=lambda g: DC_ONLY if g['Region'] == 'NA' else None
+    #   metrics=lambda g: ONPREM_ONLY if g['Region'] == 'NA' else None
 )
 
 n_cascades = quotas_long.groupby(['Region', 'fiscal_quarter']).ngroups
@@ -1110,14 +1110,14 @@ print(f"Frozen rep untouched: {frozen_same} · "
 # engine; contradictory cuts raise with per-constraint residuals.
 print(f"\n--- fit_constraints(): two cuts at once (v0.46.0) ---")
 from b2b_revenue_forecasting import fit_constraints
-# mini EAST2_1: cells = sales_type x product; row totals + a DC cut
+# mini EAST_T1: cells = sales_type x product; row totals + a OnPrem cut
 _h46 = pd.DataFrame([dict(Region='EAST', team='E2', rep=r, kw=100)
-                     for r in ('EAST2_1', 'EAST2_2')])
+                     for r in ('EAST_T1', 'EAST_T2')])
 _t46 = pd.DataFrame([dict(Region='EAST', st=st, product=p,
                           q_target=1_500_000.0)
                      for st in ('Exp', 'Mig', 'New')
-                     for p in ('JiraDC', 'JiraCloud', 'ConfDC',
-                               'ConfCloud')])
+                     for p in ('ProductCOnPrem', 'ProductCCloud', 'ProductBOnPrem',
+                               'ProductBCloud')])
 with _warnings.catch_warnings():
     _warnings.simplefilter('ignore')
     _q46, _ = cascade_many(_h46, _t46, group_keys=['Region'],
@@ -1127,20 +1127,20 @@ with _warnings.catch_warnings():
                                     direction='proportional',
                                     weight=1.0, columns=['kw'])],
                            hedge_multiplier=1.1)
-    _e46, _cells46 = fit_constraints(_q46, 'EAST2_1', [
+    _e46, _cells46 = fit_constraints(_q46, 'EAST_T1', [
         {'scope': {'st': 'Exp'}, 'total': 2_451_246.0},
         {'scope': {'st': 'Mig'}, 'total': 200_000.0},
         {'scope': {'st': 'New'}, 'total': 1_818_789.0},
-        {'scope': {'product': ['JiraDC', 'ConfDC']},
+        {'scope': {'product': ['ProductCOnPrem', 'ProductBOnPrem']},
          'total': 163_779.42},
     ])
 _fr46 = _e46.attrs['fit_report']
-_r46 = _e46[_e46.node_id == 'EAST2_1']
-print(f"4 overlapping cuts (3 sales-type rows + 1 DC group): "
+_r46 = _e46[_e46.node_id == 'EAST_T1']
+print(f"4 overlapping cuts (3 sales-type rows + 1 OnPrem group): "
       f"{_fr46['n_sweeps']} sweeps, all exact: "
       f"{all(c['exact'] for c in _fr46['constraints'])}")
 print(f"Exp ${_r46[_r46.st == 'Exp']['base_quota'].sum():,.0f} / "
-      f"DC ${_r46[_r46['product'].isin(['JiraDC', 'ConfDC'])]['base_quota'].sum():,.2f} "
+      f"OnPrem ${_r46[_r46['product'].isin(['ProductCOnPrem', 'ProductBOnPrem'])]['base_quota'].sum():,.2f} "
       f"— both cuts hold at once")
 
 # NEW in v0.45.0 (#68): transfer() — exact-dollar, CELL-MATCHED moves

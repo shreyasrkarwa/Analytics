@@ -257,7 +257,7 @@ def test_issue37_baseline_proportional_absorption():
     print(SEPARATOR)
     rows = []
     for team, reps in [('DACH1', [500, 700]), ('DACH2', [400, 600]),
-                       ('UKI', [300, 900]), ('NORD', [200, 400])]:
+                       ('NORTH', [300, 900]), ('NORD', [200, 400])]:
         for i, kw in enumerate(reps):
             rows.append(dict(pool='EMEA', team=team, rep=f'{team}_r{i+1}',
                              kw=kw))
@@ -285,17 +285,17 @@ def test_issue37_baseline_proportional_absorption():
     assert base1['DACH2'] == 12_000_000.0
     # The claimed-missing policy is the actual behavior, to the penny:
     remainder = TARGET - sum(PINS.values())
-    unpinned_tot = base0['UKI'] + base0['NORD']
-    for t in ['UKI', 'NORD']:
+    unpinned_tot = base0['NORTH'] + base0['NORD']
+    for t in ['NORTH', 'NORD']:
         expected = remainder * base0[t] / unpinned_tot
         assert abs(base1[t] - expected) < 0.005, t
     # Parent conserved on base; hedged derived from ratios (no re-hedge)
     assert abs(sum(base1[t] for t in
-                   ['DACH1', 'DACH2', 'UKI', 'NORD']) - TARGET) < 0.01
+                   ['DACH1', 'DACH2', 'NORTH', 'NORD']) - TARGET) < 0.01
     assert c1.reconciliation_report(base1, target=TARGET,
                                     strict=True)['reconciles'].all()
     assert abs(q1['DACH1'] - 12_500_000.0 * 1.05) < 0.01
-    print(f"  UKI {base1['UKI']:,.2f} · NORD {base1['NORD']:,.2f} — "
+    print(f"  NORTH {base1['NORTH']:,.2f} · NORD {base1['NORD']:,.2f} — "
           f"baseline-proportional to the penny; base conserves; "
           f"hedged = base x ratio")
 

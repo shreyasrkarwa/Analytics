@@ -22,16 +22,16 @@ from b2b_revenue_forecasting import (
 )
 
 SEPARATOR = "=" * 90
-TAXONOMY = ['regional', 'node_3_region', 'node_4_team', 'node_5_rep_no']
+TAXONOMY = ['regional', 'l3_region', 'l4_team', 'l5_rep_id']
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
-                 columns=['knowledge_workers'])]
-DC_GATE = [MetricSpec('dc', columns=['dc_seats'])]
+                 columns=['employee_count'])]
+ONPREM_GATE = [MetricSpec('onprem', columns=['onprem_seats'])]
 
 
 def _cascade(h):
     c = QuotaCascader(h)
     q = c.cascade_quota('S_AMER', 1_000_000.0, metrics=KW,
-                        gate_metrics=DC_GATE, verbose=False)
+                        gate_metrics=ONPREM_GATE, verbose=False)
     return c, q
 
 
@@ -44,17 +44,17 @@ def test_issue3_string_bool_gate_column():
           "signal (was silent $0 for everyone)")
     print(SEPARATOR)
     df = pd.DataFrame([
-        dict(regional='S_AMER', node_3_region='E', node_4_team='T1',
-             node_5_rep_no='r1', knowledge_workers=100, dc_seats='true'),
-        dict(regional='S_AMER', node_3_region='W', node_4_team='T2',
-             node_5_rep_no='r2', knowledge_workers=80, dc_seats='false'),
+        dict(regional='S_AMER', l3_region='E', l4_team='T1',
+             l5_rep_id='r1', employee_count=100, onprem_seats='true'),
+        dict(regional='S_AMER', l3_region='W', l4_team='T2',
+             l5_rep_id='r2', employee_count=80, onprem_seats='false'),
     ])
     h = SalesHierarchy()
     h.from_dataframe(df, path_cols=TAXONOMY,
-                     metrics_cols=['knowledge_workers', 'dc_seats'])
+                     metrics_cols=['employee_count', 'onprem_seats'])
     # Stored as real bools now
-    assert h.graph.nodes['r1']['dc_seats'] is True
-    assert h.graph.nodes['r2']['dc_seats'] is False
+    assert h.graph.nodes['r1']['onprem_seats'] is True
+    assert h.graph.nodes['r2']['onprem_seats'] is False
     c, q = _cascade(h)
     print(f"  r1 (entitled):     ${q['r1']:,.2f} (expected $1,000,000)")
     print(f"  r2 (not entitled): ${q['r2']:,.2f} (expected $0, gated)")
@@ -73,10 +73,10 @@ def test_numpy_scalars_coerced():
     print(SEPARATOR)
     h = SalesHierarchy()
     h.add_node('S_AMER'); h.add_node('E'); h.add_node('W')
-    h.add_node('r1', {'knowledge_workers': np.int64(100),
-                      'dc_seats': np.bool_(True)})
-    h.add_node('r2', {'knowledge_workers': np.float32(80.0),
-                      'dc_seats': np.bool_(False)})
+    h.add_node('r1', {'employee_count': np.int64(100),
+                      'onprem_seats': np.bool_(True)})
+    h.add_node('r2', {'employee_count': np.float32(80.0),
+                      'onprem_seats': np.bool_(False)})
     h.add_edge('S_AMER', 'E'); h.add_edge('S_AMER', 'W')
     h.add_edge('E', 'r1'); h.add_edge('W', 'r2')
     c, q = _cascade(h)
@@ -84,7 +84,7 @@ def test_numpy_scalars_coerced():
     print(f"  r2: ${q['r2']:,.2f} (np.bool_(False) -> gated $0)")
     assert abs(q['r1'] - 1_000_000.0) < 0.01
     assert q['r2'] == 0.0
-    # np.int64 knowledge_workers aggregated correctly (not 0)
+    # np.int64 employee_count aggregated correctly (not 0)
     assert c._aggregate_node_metric('r1', KW[0]) == 100.0
 
 
@@ -97,17 +97,17 @@ def test_formatted_numeric_strings():
           "ingest")
     print(SEPARATOR)
     df = pd.DataFrame([
-        dict(regional='S_AMER', node_3_region='E', node_4_team='T1',
-             node_5_rep_no='r1', knowledge_workers='1,200', dc_seats='$500'),
-        dict(regional='S_AMER', node_3_region='W', node_4_team='T2',
-             node_5_rep_no='r2', knowledge_workers='12.5%', dc_seats='0'),
+        dict(regional='S_AMER', l3_region='E', l4_team='T1',
+             l5_rep_id='r1', employee_count='1,200', onprem_seats='$500'),
+        dict(regional='S_AMER', l3_region='W', l4_team='T2',
+             l5_rep_id='r2', employee_count='12.5%', onprem_seats='0'),
     ])
     h = SalesHierarchy()
     h.from_dataframe(df, path_cols=TAXONOMY,
-                     metrics_cols=['knowledge_workers', 'dc_seats'])
-    assert h.graph.nodes['r1']['knowledge_workers'] == 1200.0
-    assert h.graph.nodes['r1']['dc_seats'] == 500.0
-    assert h.graph.nodes['r2']['knowledge_workers'] == 12.5
+                     metrics_cols=['employee_count', 'onprem_seats'])
+    assert h.graph.nodes['r1']['employee_count'] == 1200.0
+    assert h.graph.nodes['r1']['onprem_seats'] == 500.0
+    assert h.graph.nodes['r2']['employee_count'] == 12.5
     print("  '1,200' -> 1200.0 · '$500' -> 500.0 · '12.5%' -> 12.5")
 
 
@@ -120,21 +120,21 @@ def test_uncoercible_warns_and_treated_missing():
           "as missing")
     print(SEPARATOR)
     df = pd.DataFrame([
-        dict(regional='S_AMER', node_3_region='E', node_4_team='T1',
-             node_5_rep_no='r1', knowledge_workers=100, dc_seats='N/A - pending'),
-        dict(regional='S_AMER', node_3_region='W', node_4_team='T2',
-             node_5_rep_no='r2', knowledge_workers=80, dc_seats=40),
+        dict(regional='S_AMER', l3_region='E', l4_team='T1',
+             l5_rep_id='r1', employee_count=100, onprem_seats='N/A - pending'),
+        dict(regional='S_AMER', l3_region='W', l4_team='T2',
+             l5_rep_id='r2', employee_count=80, onprem_seats=40),
     ])
     h = SalesHierarchy()
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
         h.from_dataframe(df, path_cols=TAXONOMY,
-                         metrics_cols=['knowledge_workers', 'dc_seats'])
+                         metrics_cols=['employee_count', 'onprem_seats'])
     msgs = [str(w.message) for w in wlog]
-    assert any('could not be coerced' in m and 'dc_seats' in m for m in msgs)
+    assert any('could not be coerced' in m and 'onprem_seats' in m for m in msgs)
     # Value is MISSING (attribute absent), not stored as garbage or 0
-    assert 'dc_seats' not in h.graph.nodes['r1']
-    assert h.graph.nodes['r2']['dc_seats'] == 40
+    assert 'onprem_seats' not in h.graph.nodes['r1']
+    assert h.graph.nodes['r2']['onprem_seats'] == 40
     print(f"  warning emitted: {[m for m in msgs if 'coerced' in m][0][:90]}...")
 
 
@@ -148,20 +148,20 @@ def test_aggregation_warns_once_per_column():
     print(SEPARATOR)
     h = SalesHierarchy()
     h.add_node('Root')
-    h.add_node('x1', {'dc_seats': 'high'})
-    h.add_node('x2', {'dc_seats': 'medium', 'knowledge_workers': 10})
+    h.add_node('x1', {'onprem_seats': 'high'})
+    h.add_node('x2', {'onprem_seats': 'medium', 'employee_count': 10})
     h.add_edge('Root', 'x1'); h.add_edge('Root', 'x2')
     c = QuotaCascader(h)
-    spec = MetricSpec('dc', columns=['dc_seats'])
+    spec = MetricSpec('onprem', columns=['onprem_seats'])
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
         total = c._aggregate_node_metric('Root', spec)
         c._aggregate_node_metric('Root', spec)  # second call — no new warning
-    dc_warnings = [w for w in wlog if 'dc_seats' in str(w.message)]
-    print(f"  aggregate: {total} · warnings for dc_seats: {len(dc_warnings)} "
+    onprem_warnings = [w for w in wlog if 'onprem_seats' in str(w.message)]
+    print(f"  aggregate: {total} · warnings for onprem_seats: {len(onprem_warnings)} "
           f"(expected exactly 1)")
     assert total == 0.0
-    assert len(dc_warnings) == 1
+    assert len(onprem_warnings) == 1
 
 
 # ----------------------------------------------------------------------

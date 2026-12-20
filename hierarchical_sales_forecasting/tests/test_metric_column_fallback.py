@@ -28,11 +28,11 @@ def _flat_df():
     """Single-column metrics named exactly like the data columns."""
     return pd.DataFrame([
         dict(regional='AMER', sub_region='W', team='W1', territory='r1',
-             knowledge_workers=100, dc_seats=10),
+             employee_count=100, onprem_seats=10),
         dict(regional='AMER', sub_region='W', team='W2', territory='r2',
-             knowledge_workers=300, dc_seats=0),
+             employee_count=300, onprem_seats=0),
         dict(regional='AMER', sub_region='E', team='E1', territory='r3',
-             knowledge_workers=600, dc_seats=5),
+             employee_count=600, onprem_seats=5),
     ])
 
 
@@ -47,22 +47,22 @@ def test_suggested_specs_directly_usable():
     df = _flat_df()
     suggested, _ = MetricSpec.suggest_weights(
         df,
-        target_column='knowledge_workers',
+        target_column='employee_count',
         candidate_metrics=[
-            {'name': 'dc_seats', 'column': 'dc_seats',
+            {'name': 'onprem_seats', 'column': 'onprem_seats',
              'direction': 'proportional'},
         ],
         warn_on_direction_mismatch=False,
     )
     # The returned spec has columns=None (unset) — the old failure setup
     assert suggested[0].columns is None
-    specs = [MetricSpec('knowledge_workers', direction='proportional',
+    specs = [MetricSpec('employee_count', direction='proportional',
                         weight=1.0),   # columns unset too: relies on fallback
              *suggested]
 
     h = SalesHierarchy()
     h.from_dataframe(df, path_cols=TAXONOMY,
-                     metrics_cols=['knowledge_workers', 'dc_seats'])
+                     metrics_cols=['employee_count', 'onprem_seats'])
     c = QuotaCascader(h)
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
@@ -70,7 +70,7 @@ def test_suggested_specs_directly_usable():
     # No zero-signal warnings — both metrics found their columns via fallback
     assert not any('ZERO signal' in str(w.message) for w in wlog), \
         [str(w.message) for w in wlog]
-    # knowledge_workers signal actually drove shares (r3 has 60% of kw)
+    # employee_count signal actually drove shares (r3 has 60% of kw)
     print(f"  r1: ${q['r1']:,.2f} · r2: ${q['r2']:,.2f} · r3: ${q['r3']:,.2f}")
     assert q['r3'] > q['r2'] > q['r1']
     # Pre-fix, no signal -> equal split at every level; assert NOT equal
@@ -130,10 +130,10 @@ def test_zero_signal_warns():
     df = _flat_df()
     h = SalesHierarchy()
     h.from_dataframe(df, path_cols=TAXONOMY,
-                     metrics_cols=['knowledge_workers', 'dc_seats'])
+                     metrics_cols=['employee_count', 'onprem_seats'])
     c = QuotaCascader(h)
     specs = [
-        MetricSpec('knowledge_workers', direction='proportional', weight=1.0),
+        MetricSpec('employee_count', direction='proportional', weight=1.0),
         MetricSpec('knowledge_wrokers',  # typo — no such column anywhere
                    direction='proportional', weight=0.5),
     ]
@@ -156,16 +156,16 @@ def test_gate_metric_fallback():
     df = _flat_df()
     h = SalesHierarchy()
     h.from_dataframe(df, path_cols=TAXONOMY,
-                     metrics_cols=['knowledge_workers', 'dc_seats'])
+                     metrics_cols=['employee_count', 'onprem_seats'])
     c = QuotaCascader(h)
     q = c.cascade_quota(
         'AMER', 1_000_000.0,
-        metrics=[MetricSpec('knowledge_workers', direction='proportional',
+        metrics=[MetricSpec('employee_count', direction='proportional',
                             weight=1.0)],
-        gate_metrics=[MetricSpec('dc_seats')],   # columns unset — fallback
+        gate_metrics=[MetricSpec('onprem_seats')],   # columns unset — fallback
         verbose=False,
     )
-    print(f"  r2 (dc_seats=0): ${q['r2']:,.2f} (expected $0, gated)")
+    print(f"  r2 (onprem_seats=0): ${q['r2']:,.2f} (expected $0, gated)")
     assert q['r2'] == 0.0 and 'r2' in c.gated_nodes
     assert q['r1'] > 0 and q['r3'] > 0
 

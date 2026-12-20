@@ -3,6 +3,21 @@
 All notable changes to `b2b_revenue_forecasting` are documented here.
 This project loosely follows [Semantic Versioning](https://semver.org/).
 
+## [0.46.1] — 2026-12
+
+Documentation and sample-data release. **No behaviour change**: apart
+from the version string, no executable code in the package differs from
+0.46.0.
+
+- All sample data, docstrings, comments, the README and the tests now
+  use generic names (`ProductA` / `ProductB` / `ProductC`, `Cloud` /
+  `OnPrem`, `sales_motion`, `product_line`, `employee_count`,
+  `onprem_seats`, `l3_region` …). The demo CSVs and example outputs were
+  regenerated with the new column names. No function, argument or output
+  column of the library was renamed.
+- Project links in the package metadata point at the repository's actual
+  default branch (`master`; they said `main`).
+
 ## [0.46.0] — 2026-08
 
 Closes [issue #69](https://github.com/shreyasrkarwa/Analytics/issues/69)
@@ -11,7 +26,7 @@ fixed: "no signal that the second pin set silently invalidated the
 first" ended with v0.41.0 — the two cuts intersect row sets, so raw
 pins now RAISE (pinned as a receipt). The remaining gap was real:
 nothing could SATISFY both cuts. The filer's IPF instinct was right —
-their exact EAST2_1 numbers converge in 7 sweeps.
+their exact EAST_T1 numbers converge in 7 sweeps.
 
 ### Added
 - **`fit_constraints(quotas_long, node, constraints, tolerance=,
@@ -20,7 +35,7 @@ their exact EAST2_1 numbers converge in 7 sweeps.
   total, jointly. Iterative proportional fitting on the node's cell
   matrix: cyclically rescale each constraint's cell set to its total
   until every constraint holds within tolerance. Money moves between
-  cuts only where they cross (DC <-> Cloud WITHIN each sales type),
+  cuts only where they cross (OnPrem <-> Cloud WITHIN each sales type),
   baseline mix is preserved inside every intersection, $0 cells stay
   $0 (support-preserving). Scope values accept collections;
   constraints may overlap arbitrarily.
@@ -43,9 +58,9 @@ their exact EAST2_1 numbers converge in 7 sweeps.
 
 Closes [issue #68](https://github.com/shreyasrkarwa/Analytics/issues/68)
 — confirmed exactly as filed, with receipts: reallocate refuses
-cross-parent recipients, and it does NOT cell-match (a DC-heavy draw
+cross-parent recipients, and it does NOT cell-match (a OnPrem-heavy draw
 from one rep landed in the recipient's Cloud-heavy mix — the pair's
-DC total leaked 300K -> 233K in our repro). The filer's table of why
+OnPrem total leaked 300K -> 233K in our repro). The filer's table of why
 redistribute/reallocate/concentrate don't fit is right on all three
 rows.
 
@@ -67,7 +82,7 @@ rows.
 - `to_total=` — the post-move total of src's eligible cells (the
   form stakeholders actually hand over); negative `amount` runs the
   move in reverse. `scope` accepts collections
-  ({'base_product_r4f': DC_PRODUCTS} with a list works). `match_on`
+  ({'product_line': ONPREM_PRODUCTS} with a list works). `match_on`
   defaults to the cascade keys; pass cell columns when src/dst live
   in different cascades. Unmatched drawn cells and over-draws raise
   naming the cells; share_of_parent recomputed.
@@ -118,7 +133,7 @@ exactly Σ targets, reconcile() is clean, and the whole-tree #6
 warning fires (pinned as tests, including reconcile(targets=) from
 v0.39.0 proving no dropped combos). What the review DID find: the
 brand-new-IC carve-out (rule 'all_metrics_zero') misfires on
-zero-metric slices — a rep with zero dc_seats for Migration is not a
+zero-metric slices — a rep with zero onprem_seats for Migration is not a
 new hire, yet got a FULL equal share, out-earning reps WITH signal;
 and in cascade_levels the "leaves" of a transition are TEAMS, so a
 zero-metric team took 50% of a region (500/500 where the data said
@@ -422,7 +437,7 @@ correctness.
 - **`resplit_by_metric(quotas_long, node, metric, scope=,
   freeze_nodes=, row_keys=)`** — re-split a node's children per
   cascade proportional to their descendant-leaf sums of a carried
-  metric column ("re-split this team's Migration by dc_seats").
+  metric column ("re-split this team's Migration by onprem_seats").
   Frozen children hold; free children split the remaining budget by
   metric shares (equal at zero pool, warned); subtrees rescale;
   hedged re-derives per row; share_of_parent recomputed; reconcile()
@@ -509,7 +524,7 @@ Closes [issue #51](https://github.com/shreyasrkarwa/Analytics/issues/51)
 (disproven, pinned) and [issue #53](https://github.com/shreyasrkarwa/Analytics/issues/53)
 (satisfied by the #51 fix). #51 was the worst kind of bug — silently
 money-wrong: metrics/gate callables received only the group keys, so
-per-sub-target routing (Migration -> dc_seats) silently fell through
+per-sub-target routing (Migration -> onprem_seats) silently fell through
 to the wrong branch and the output looked plausible. Reproduced
 exactly before fixing.
 
@@ -547,11 +562,11 @@ exactly before fixing.
 
 ### #53 — no new parameter needed
 - With full identity in `g`, the documented mapping pattern
-  (`lambda g: BY_TYPE.get(g['st1_sales_type'])`) IS the requested
+  (`lambda g: BY_TYPE.get(g['sales_motion'])`) IS the requested
   `metrics_by=`; equivalence with manual split-and-concat is pinned.
 
 ### Added
-- `tests/test_callable_identity.py` — 6 tests: the Migration/dc
+- `tests/test_callable_identity.py` — 6 tests: the Migration/onprem
   incident routed correctly + split-and-concat equivalence,
   cascade_levels identity contents, verbatim mixed case, per-row
   weights records + 'mixed' source, atomic skip, backward compat.
@@ -598,8 +613,8 @@ tidy-frame contract.
 Closes [issue #27](https://github.com/shreyasrkarwa/Analytics/issues/27)
 as a documented, regression-pinned RECIPE rather than a new API —
 deliberately (the #36 precedent). A ProductFamily/edition_map utility
-would either hardcode one company's catalog (Jira Cloud<->Jira DC,
-Teamwork -> Jira DC OR Confluence DC, HELA<->ELA — knowledge that
+would either hardcode one company's catalog (ProductC Cloud<->ProductC OnPrem,
+a bundle -> either on-prem product, enterprise-agreement tiers — knowledge that
 changes with the product line) or be a parameter-heavy wrapper around
 one pandas lookup; and the genuinely ambiguous choices — WHICH
 counterpart(s), and whether multi-counterpart entitlement sums or
@@ -616,7 +631,7 @@ feed layer.
 
 ### Added
 - `tests/test_family_bridge_recipe.py` — the recipe pinned end to
-  end: Cloud rep inherits its DC counterpart's entitlement, rep
+  end: Cloud rep inherits its OnPrem counterpart's entitlement, rep
   without any is gated at $0, multi-counterpart inheritance passes,
   non-family combos stay ungated.
 
@@ -825,7 +840,7 @@ both already resolved by `concentrate()` (v0.24.0); this release pins
 the exact scenarios and makes them findable in the docs.
 
 ### Verified (now regression tests)
-- **#29 lone-survivor routing**: `concentrate(q, 'UKI2',
+- **#29 lone-survivor routing**: `concentrate(q, 'NORTH2',
   scope={'segment': 'Government'})` gives the survivor the FULL parent
   pool (no leak — the pre-v0.13/v0.16 leak the issue describes is
   long gone), zeroes the siblings' subtrees, and the survivor carries
@@ -1158,7 +1173,7 @@ whole batch.
   to the legacy '_Attainment' path (matching
   `cascade_quota(metrics=None)`). Mirrors the v0.15.0 gate_metrics
   callable:
-  `metrics=lambda g: DC_ONLY if g['st1_sales_type'] == 'Migration'
+  `metrics=lambda g: ONPREM_ONLY if g['sales_motion'] == 'Migration'
   else None`.
 - A callable may coexist with `suggest_config`; a STATIC list still
   may not (unchanged validation). Bad returns / raising policies flow
@@ -1238,10 +1253,10 @@ behavior that is already the only behavior. What was missing was the
 discoverable front door.
 
 ### Added
-- **`QuotaCascader.cascade_proportional(root, target, metric='dc_seats')`**
+- **`QuotaCascader.cascade_proportional(root, target, metric='onprem_seats')`**
   — the issue's Option B, verbatim: split the target proportional to
   one metric (or a fixed blend via
-  `metrics={'dc_seats': 1.0, 'cloud_seats': 0.5}`), deterministic and
+  `metrics={'onprem_seats': 1.0, 'cloud_seats': 0.5}`), deterministic and
   explainable at any slice size including n=1/2. Pure sugar: builds
   the fixed-weight specs and delegates to `cascade_quota`, so gates,
   `HedgeByDepth`, pins, `gate_fallback`, the base layer, and
@@ -1305,7 +1320,7 @@ per-group / conditional gating in `cascade_many`.
 - **`gate_metrics` accepts a callable** — evaluated once per
   combination with the group-key dict, returning that combination's
   gate list (or None for no gates). E.g. gate only Migration:
-  `gate_metrics=lambda g: DC_GATE if g['st1_sales_type'] ==
+  `gate_metrics=lambda g: ONPREM_GATE if g['sales_motion'] ==
   'Migration' else None`. A mapping-style policy is one line via
   `dict.get` (documented recipe). Replaces the split-and-concat
   two-call workaround — pinned as an exact-equivalence test. Bad
@@ -1787,7 +1802,7 @@ forever, crashing with a cryptic `RecursionError` deep inside networkx.
 - **`on_collision` parameter on `from_dataframe`** —
   `"suffix"` (default) | `"skip"` | `"error"`.
   - `"suffix"`: the deeper duplicate is deterministically renamed to
-    `<value>__<level_column>` (e.g. `T1__node_5_rep_no`), the edge is
+    `<value>__<level_column>` (e.g. `T1__l5_rep_id`), the edge is
     kept, and one summary warning lists examples. Non-colliding node
     ids are unchanged.
   - `"skip"`: the duplicate level is dropped from that row's path
@@ -1808,7 +1823,7 @@ forever, crashing with a cryptic `RecursionError` deep inside networkx.
 Fixes [issue #12](https://github.com/shreyasrkarwa/Analytics/issues/12):
 fully-gated subtrees no longer strand the target. Previously, when a
 gate zeroed an entire slice (e.g., a Migration combo where NO rep had
-DC entitlement), `cascade_quota` set the root to $0 and the target was
+OnPrem entitlement), `cascade_quota` set the root to $0 and the target was
 silently lost — or, with the common depth-0 patch-back workaround,
 depth 1+ summed short of the target (the observed $52,869.30
 Enterprise_AMER depth-1 shortfall).

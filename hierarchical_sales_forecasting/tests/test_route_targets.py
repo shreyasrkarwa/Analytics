@@ -170,7 +170,7 @@ def test_exclusion_recipe():
     quotas, _, _ = _run(return_dropped=True)
     gov = pd.DataFrame([
         dict(product='Cloud', q_target=100_000.0),
-        dict(product='DC',    q_target=200_000.0),
+        dict(product='OnPrem',    q_target=200_000.0),
     ])
     all_reps = ['Enterprise_EMEA_T1_r1', 'Enterprise_EMEA_T1_r2',
                 'Enterprise_EMEA_T2_r1']
@@ -180,7 +180,7 @@ def test_exclusion_recipe():
                       recipients=no_cloud_rep, target_col='q_target',
                       recipient_keys={'regional': 'Enterprise_EMEA'},
                       rollup=False),
-        route_targets(gov[gov['product'] == 'DC'], quotas,
+        route_targets(gov[gov['product'] == 'OnPrem'], quotas,
                       recipients=all_reps, target_col='q_target',
                       recipient_keys={'regional': 'Enterprise_EMEA'},
                       rollup=False),

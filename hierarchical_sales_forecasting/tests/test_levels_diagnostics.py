@@ -5,7 +5,7 @@ transition + level.
 
 Covers:
   - distinct fixed slates per transition visible in the reconstructed
-    weights table (kw at t0, dc at t1), correctly tagged
+    weights table (kw at t0, onprem at t1), correctly tagged
   - a CALLABLE transition inherits v0.33.0 per-row provenance
     (sub-target tags + weights_source='policy')
   - combo_report: one record per (transition x parent combo);
@@ -23,14 +23,14 @@ from b2b_revenue_forecasting import cascade_levels, MetricSpec
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
                  columns=['kw'])]
-DC = [MetricSpec('dc', direction='proportional', weight=1.0,
-                 columns=['dc'])]
+OnPrem = [MetricSpec('onprem', direction='proportional', weight=1.0,
+                 columns=['onprem'])]
 
 
 def _hdf():
     return pd.DataFrame([
         dict(region='EMEA', rvp=f'V{i//2+1}', director=f'D{i+1}',
-             kw=100 * (i + 1), dc=[9, 7, 5, 3][i]) for i in range(4)])
+             kw=100 * (i + 1), onprem=[9, 7, 5, 3][i]) for i in range(4)])
 
 
 # ----------------------------------------------------------------------
@@ -38,21 +38,21 @@ def _hdf():
 # ----------------------------------------------------------------------
 def test_per_transition_records():
     print(SEPARATOR)
-    print("TEST 1: kw at t0, dc at t1 — attrs carry both, tagged")
+    print("TEST 1: kw at t0, onprem at t1 — attrs carry both, tagged")
     print(SEPARATOR)
-    rt = pd.DataFrame([dict(region='EMEA', st1_sales_type='Migration',
+    rt = pd.DataFrame([dict(region='EMEA', sales_motion='Migration',
                             tgt=1_000_000.0)])
     res = cascade_levels(_hdf(), rt,
                          taxonomy=['region', 'rvp', 'director'],
                          target_col='tgt',
                          level_kwargs=[dict(metrics=KW),
-                                       dict(metrics=DC)])
+                                       dict(metrics=OnPrem)])
     w = pd.DataFrame(res.attrs['weights_long'])
     print(w[['transition', 'level', 'metric', 'weights_source']]
           .to_string(index=False))
     t0 = w[w.transition == 0]
     t1 = w[w.transition == 1]
-    assert set(t0['metric']) == {'kw'} and set(t1['metric']) == {'dc'}
+    assert set(t0['metric']) == {'kw'} and set(t1['metric']) == {'onprem'}
     assert (t0['level'] == 'region').all()
     assert (t1['level'] == 'rvp').all()
     assert len(t1) == 2                       # one slate per V-parent
@@ -71,9 +71,9 @@ def test_callable_transition_provenance():
     print("TEST 2: policy at t1 -> weights records carry sub-target "
           "tags + source='policy'")
     print(SEPARATOR)
-    rt = pd.DataFrame([dict(region='EMEA', st1_sales_type='Migration',
+    rt = pd.DataFrame([dict(region='EMEA', sales_motion='Migration',
                             tgt=1_000_000.0)])
-    pol = lambda g: (DC if g.get('st1_sales_type') == 'Migration'
+    pol = lambda g: (OnPrem if g.get('sales_motion') == 'Migration'
                      else KW)
     res = cascade_levels(_hdf(), rt,
                          taxonomy=['region', 'rvp', 'director'],
@@ -83,8 +83,8 @@ def test_callable_transition_provenance():
     w = pd.DataFrame(res.attrs['weights_long'])
     t1 = w[w.transition == 1]
     assert (t1['weights_source'] == 'policy').all()
-    assert set(t1['metric']) == {'dc'}                # routed correctly
-    assert (t1['st1_sales_type'] == 'Migration').all()  # per-row tag
+    assert set(t1['metric']) == {'onprem'}                # routed correctly
+    assert (t1['sales_motion'] == 'Migration').all()  # per-row tag
     rep = pd.DataFrame(res.attrs['combo_report'])
     assert (rep[rep.transition == 1]['weights_source'] == 'policy').all()
     print("  t1 slates chosen by sub-target, recorded per row")

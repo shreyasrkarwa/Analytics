@@ -25,18 +25,18 @@ from b2b_revenue_forecasting import (
 
 SEPARATOR = "=" * 90
 
-TAXONOMY = ['regional', 'node_3_region', 'node_4_team', 'node_5_rep_no']
-KW_METRIC = [MetricSpec('knowledge_workers', direction='proportional',
-                        weight=1.0, columns=['knowledge_workers'])]
+TAXONOMY = ['regional', 'l3_region', 'l4_team', 'l5_rep_id']
+KW_METRIC = [MetricSpec('employee_count', direction='proportional',
+                        weight=1.0, columns=['employee_count'])]
 
 
 def _issue1_df():
     """The exact reproduction rows from issue #1 (team == rep -> self-loop)."""
     return pd.DataFrame([
-        dict(regional='Ent_AMER', node_3_region='East', node_4_team='T1',
-             node_5_rep_no='T1', knowledge_workers=100),
-        dict(regional='Ent_AMER', node_3_region='East', node_4_team='T1',
-             node_5_rep_no='rep2', knowledge_workers=50),
+        dict(regional='Ent_AMER', l3_region='East', l4_team='T1',
+             l5_rep_id='T1', employee_count=100),
+        dict(regional='Ent_AMER', l3_region='East', l4_team='T1',
+             l5_rep_id='rep2', employee_count=50),
     ])
 
 
@@ -52,19 +52,19 @@ def test_issue1_repro_suffix_default():
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
         h.from_dataframe(_issue1_df(), path_cols=TAXONOMY,
-                         metrics_cols=['knowledge_workers'])
+                         metrics_cols=['employee_count'])
     # A collision warning was emitted
     assert any('duplicate-level' in str(w.message) for w in wlog)
     # The rep was renamed deterministically; no self-loop exists
-    assert 'T1__node_5_rep_no' in h.graph.nodes
+    assert 'T1__l5_rep_id' in h.graph.nodes
     assert not h.graph.has_edge('T1', 'T1')
 
     c = QuotaCascader(h)
     q = c.cascade_quota('Ent_AMER', 1_000_000.0, metrics=KW_METRIC,
                         verbose=False)   # <- crashed with RecursionError pre-0.6.0
-    print(f"  T1__node_5_rep_no: ${q['T1__node_5_rep_no']:,.2f} (expected ~$666,666.67)")
+    print(f"  T1__l5_rep_id: ${q['T1__l5_rep_id']:,.2f} (expected ~$666,666.67)")
     print(f"  rep2:              ${q['rep2']:,.2f} (expected ~$333,333.33)")
-    assert abs(q['T1__node_5_rep_no'] - 666_666.67) < 1.0
+    assert abs(q['T1__l5_rep_id'] - 666_666.67) < 1.0
     assert abs(q['rep2'] - 333_333.33) < 1.0
     # Full reconciliation still holds
     report = c.reconciliation_report(q, target=1_000_000.0, strict=True)
@@ -83,15 +83,15 @@ def test_issue1_skip_policy():
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
         h.from_dataframe(_issue1_df(), path_cols=TAXONOMY,
-                         metrics_cols=['knowledge_workers'],
+                         metrics_cols=['employee_count'],
                          on_collision='skip')
     assert any('dropped from the path' in str(w.message) for w in wlog)
-    assert 'T1__node_5_rep_no' not in h.graph.nodes
+    assert 'T1__l5_rep_id' not in h.graph.nodes
     assert not h.graph.has_edge('T1', 'T1')
     # T1 survives as a single node with rep2 as its child; row 1's metrics
     # attached to T1 itself (the surviving deepest node of that row).
     assert h.graph.has_edge('T1', 'rep2')
-    assert h.graph.nodes['T1'].get('knowledge_workers') == 100
+    assert h.graph.nodes['T1'].get('employee_count') == 100
     print("  T1 kept as one node; edge T1->rep2 intact; metrics on T1")
 
 
@@ -105,7 +105,7 @@ def test_issue1_error_policy():
     h = SalesHierarchy()
     try:
         h.from_dataframe(_issue1_df(), path_cols=TAXONOMY,
-                         metrics_cols=['knowledge_workers'],
+                         metrics_cols=['employee_count'],
                          on_collision='error')
         raise AssertionError("expected HierarchyValidationError")
     except HierarchyValidationError as e:
@@ -123,16 +123,16 @@ def test_blank_and_nan_strings_do_not_become_nodes():
     print(SEPARATOR)
     df = pd.DataFrame([
         # jagged rows: middle levels blank or literal 'nan' strings
-        dict(regional='Corp', node_3_region='', node_4_team='nan',
-             node_5_rep_no='rep_a', knowledge_workers=10),
-        dict(regional='Corp', node_3_region='West', node_4_team='WT1',
-             node_5_rep_no='rep_b', knowledge_workers=30),
+        dict(regional='Corp', l3_region='', l4_team='nan',
+             l5_rep_id='rep_a', employee_count=10),
+        dict(regional='Corp', l3_region='West', l4_team='WT1',
+             l5_rep_id='rep_b', employee_count=30),
         # 'NA' is a REAL region name (North America) — must be kept as data
-        dict(regional='Corp', node_3_region='NA', node_4_team='NAT1',
-             node_5_rep_no='rep_c', knowledge_workers=0),
+        dict(regional='Corp', l3_region='NA', l4_team='NAT1',
+             l5_rep_id='rep_c', employee_count=0),
     ])
     h = SalesHierarchy()
-    h.from_dataframe(df, path_cols=TAXONOMY, metrics_cols=['knowledge_workers'])
+    h.from_dataframe(df, path_cols=TAXONOMY, metrics_cols=['employee_count'])
     assert 'nan' not in h.graph.nodes and '' not in h.graph.nodes
     # 'NA' survives as a real node (keep_default_na=False use case)
     assert 'NA' in h.graph.nodes and h.graph.has_edge('Corp', 'NA')
@@ -177,7 +177,7 @@ def test_manual_cycle_fails_fast_in_cascade():
           "HierarchyValidationError (no RecursionError)")
     print(SEPARATOR)
     h = SalesHierarchy()
-    h.add_node('Root'); h.add_node('X', {'knowledge_workers': 10})
+    h.add_node('Root'); h.add_node('X', {'employee_count': 10})
     h.add_edge('Root', 'X')
     h.add_edge('X', 'X')          # self-loop, bypassing from_dataframe
     c = QuotaCascader(h)
@@ -229,7 +229,7 @@ def test_diamond_dag_still_allowed():
     h = SalesHierarchy()
     for n in ['Top', 'L', 'R']:
         h.add_node(n)
-    h.add_node('Leaf', {'knowledge_workers': 5})
+    h.add_node('Leaf', {'employee_count': 5})
     h.add_edge('Top', 'L'); h.add_edge('Top', 'R')
     h.add_edge('L', 'Leaf'); h.add_edge('R', 'Leaf')
     h.validate()   # must not raise

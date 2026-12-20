@@ -26,12 +26,12 @@ from b2b_revenue_forecasting import (
 SEPARATOR = "=" * 90
 
 FRANCE = pd.DataFrame({
-    'node_4_team': ['France-South1', 'France-South2'],
-    'knowledge_workers': [1_453_360, 1_213_025],   # ~20% apart
+    'l4_team': ['France-South1', 'France-South2'],
+    'employee_count': [1_453_360, 1_213_025],   # ~20% apart
     'cloud_seats':       [326_220, 56_070],        # ~6x apart
 })
 FRANCE_CANDS = [
-    {'name': 'knowledge_workers', 'column': 'knowledge_workers',
+    {'name': 'employee_count', 'column': 'employee_count',
      'direction': 'proportional'},
     {'name': 'cloud_seats', 'column': 'cloud_seats',
      'direction': 'proportional'},
@@ -42,7 +42,7 @@ def _france_suggest(**kw):
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
         specs, report = MetricSpec.suggest_weights(
-            FRANCE, target_column='knowledge_workers',
+            FRANCE, target_column='employee_count',
             candidate_metrics=FRANCE_CANDS, **kw)
     return specs, report, wlog
 
@@ -58,7 +58,7 @@ def test_issue33_repro_proportional_default():
     specs, report, wlog = _france_suggest()
     weights = {s.name: s.weight for s in specs}
     print(f"  weights: {weights}")
-    assert weights == {'knowledge_workers': 1.0, 'cloud_seats': 1.0}
+    assert weights == {'employee_count': 1.0, 'cloud_seats': 1.0}
     assert all(report[n]['degenerate'] for n in weights)
     assert all(report[n]['fallback'] == 'proportional' for n in weights)
     # Loud but not the equal-split warning
@@ -68,8 +68,8 @@ def test_issue33_repro_proportional_default():
     # End-to-end: cascade the two teams with the suggested specs
     df = FRANCE.assign(regional='France')
     h = SalesHierarchy()
-    h.from_dataframe(df, path_cols=['regional', 'node_4_team'],
-                     metrics_cols=['knowledge_workers', 'cloud_seats'])
+    h.from_dataframe(df, path_cols=['regional', 'l4_team'],
+                     metrics_cols=['employee_count', 'cloud_seats'])
     c = QuotaCascader(h)
     q = c.cascade_quota('France', 1_000_000.0, metrics=specs, verbose=False)
     s1, s2 = q['France-South1'], q['France-South2']
@@ -91,8 +91,8 @@ def test_single_metric_proportional():
     seats_only = [s for s in specs if s.name == 'cloud_seats']
     df = FRANCE.assign(regional='France')
     h = SalesHierarchy()
-    h.from_dataframe(df, path_cols=['regional', 'node_4_team'],
-                     metrics_cols=['knowledge_workers', 'cloud_seats'])
+    h.from_dataframe(df, path_cols=['regional', 'l4_team'],
+                     metrics_cols=['employee_count', 'cloud_seats'])
     c = QuotaCascader(h)
     q = c.cascade_quota('France', 1_000_000.0, metrics=seats_only,
                         verbose=False)
@@ -130,22 +130,22 @@ def test_missing_column_not_degenerate():
     print("TEST 4: missing column stays weight 0 in every mode (and never "
           "raises under 'raise')")
     print(SEPARATOR)
-    df = pd.DataFrame({'kw': [1, 2, 3, 4], 'dc': [1, 2, 3, 4]})
+    df = pd.DataFrame({'kw': [1, 2, 3, 4], 'onprem': [1, 2, 3, 4]})
     for mode in ['proportional', 'equal', 'raise']:
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
             specs, report = MetricSpec.suggest_weights(
                 df, target_column='kw',
                 candidate_metrics=[
-                    {'name': 'dc', 'column': 'dc', 'direction': 'proportional'},
+                    {'name': 'onprem', 'column': 'onprem', 'direction': 'proportional'},
                     {'name': 'ghost', 'column': 'ghost',
                      'direction': 'proportional'},
                 ],
                 on_degenerate=mode)
         w = {s.name: s.weight for s in specs}
-        assert w['ghost'] == 0.0 and w['dc'] > 0, mode
+        assert w['ghost'] == 0.0 and w['onprem'] > 0, mode
         assert report['ghost']['degenerate'] is False
-        print(f"  {mode:>12}: ghost=0.0 (not degenerate), dc={w['dc']:.3f}")
+        print(f"  {mode:>12}: ghost=0.0 (not degenerate), onprem={w['onprem']:.3f}")
 
 
 # ----------------------------------------------------------------------
@@ -161,7 +161,7 @@ def test_cascade_many_per_group_tiny_slices():
                        ('Iberia', [10_000, 90_000])]:
         for i, s in enumerate(seats):
             rows.append(dict(regional=reg, team=f'{reg}-T{i+1}',
-                             rep=f'{reg}-T{i+1}-r', knowledge_workers=100,
+                             rep=f'{reg}-T{i+1}-r', employee_count=100,
                              cloud_seats=s))
     hdf = pd.DataFrame(rows)
     targets = pd.DataFrame([dict(regional='France', q=1_000_000.0),

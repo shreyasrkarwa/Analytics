@@ -125,8 +125,8 @@ class MetricSpec:
           3. Since v0.7.1 the CASCADER adds a runtime fallback: if
              `columns` is unset and none of the Qi_<name> attributes
              exist on a leaf, it reads the attribute named exactly
-             `<name>`. So a spec named "knowledge_workers" finds a
-             plain `knowledge_workers` column with no extra code.
+             `<name>`. So a spec named "employee_count" finds a
+             plain `employee_count` column with no extra code.
         Note: the `column=` field accepted by suggest_weights is the
         CORRELATION column (often an analysis-only helper like
         "CloudSeats_4Q_sum") and is intentionally never copied into

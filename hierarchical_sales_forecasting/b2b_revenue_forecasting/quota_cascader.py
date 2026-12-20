@@ -1036,7 +1036,7 @@ class QuotaCascader:
                     return False
                 if effective_rule == "none":
                     # issue #66: the rule misfires on per-combo zero-metric
-                    # slices (a rep with no dc_seats for Migration is not a
+                    # slices (a rep with no onprem_seats for Migration is not a
                     # new hire) — 'none' turns the rule off entirely.
                     return False
                 return self._is_brand_new_by_rule(node_id, metrics, effective_rule)
@@ -1284,14 +1284,14 @@ class QuotaCascader:
         metric (or a fixed-weight blend) — no correlation, no target
         column, works at any slice size including n=1/2.
 
-            # this team holds 30% of the DC seats -> 30% of the quota
+            # this team holds 30% of the OnPrem seats -> 30% of the quota
             quotas = cascader.cascade_proportional(
-                'Enterprise_EMEA', 1_000_000, metric='dc_seats')
+                'Enterprise_EMEA', 1_000_000, metric='onprem_seats')
 
             # fixed-weight blend (2:1 influence)
             quotas = cascader.cascade_proportional(
                 'Enterprise_EMEA', 1_000_000,
-                metrics={'dc_seats': 1.0, 'cloud_seats': 0.5})
+                metrics={'onprem_seats': 1.0, 'cloud_seats': 0.5})
 
         This is pure sugar over the mechanism that has ALWAYS been the
         default: fixed-weight MetricSpecs passed to
@@ -1443,7 +1443,7 @@ class QuotaCascader:
             Overlapping column names get a '_source' suffix.
         source_join_col : Optional[str]
             Column in source_df holding the leaf id — typically your
-            deepest taxonomy column (e.g. 'node_5_rep_no').
+            deepest taxonomy column (e.g. 'l5_rep_id').
 
         original_id column
             Added automatically whenever the hierarchy's collision

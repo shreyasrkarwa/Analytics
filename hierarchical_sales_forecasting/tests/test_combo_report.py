@@ -33,7 +33,7 @@ def _hdf():
         for i, k in enumerate(kws):
             rows.append(dict(region=region, team=f'{region}_T{i//2+1}',
                              rep=f'{region}_r{i+1}', kw=k,
-                             dc=[0, 0, 5, 9][i]))
+                             onprem=[0, 0, 5, 9][i]))
     return pd.DataFrame(rows)
 
 
@@ -77,10 +77,10 @@ def test_gate_bookkeeping():
     # EMEA entirely below the gate -> the fallback path fires;
     # APAC has no gates at all.
     hdf = _hdf()
-    hdf.loc[hdf.region == 'EMEA', 'dc'] = 0
+    hdf.loc[hdf.region == 'EMEA', 'onprem'] = 0
     targets = pd.DataFrame([dict(region='EMEA', tgt=1_000_000.0),
                             dict(region='APAC', tgt=900_000.0)])
-    gates = lambda g: ([MetricSpec('dc', columns=['dc'],
+    gates = lambda g: ([MetricSpec('onprem', columns=['onprem'],
                                    gate_threshold=1.0)]
                        if g['region'] == 'EMEA' else None)
     common = dict(group_keys=['region'], target_col='tgt',

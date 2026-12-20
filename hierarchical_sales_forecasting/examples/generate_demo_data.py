@@ -12,7 +12,7 @@ Produces TWO CSVs in examples/data/:
         Historical attainment metrics (4 quarters each):
           Q1..Q4_NetNewACV     — primary signal, "proportional" (the target)
           Q1..Q4_CloudSeats    — secondary signal, "proportional"
-          Q1..Q4_DCSeats       — secondary signal, "inverse"
+          Q1..Q4_OnPremSeats       — secondary signal, "inverse"
 
         Historical attainment metric (single LTM column):
           LTM_ExpansionSpent   — secondary signal, "inverse"
@@ -25,14 +25,14 @@ Produces TWO CSVs in examples/data/:
 
         Forward-looking columns (for white-space-planning cascade):
           Current_Seats_ProductX     — current installed-base, proportional
-          Knowledge_Workers_Count    — total knowledge workers in territory
+          Employee_Count    — total employees in territory
           Unmigrated_Seats           — gate metric: 0 => no migration target
 
         Brand-new flag (for QuotaCascader new_ic_attr):
           Is_Brand_New         — 'yes' / 'no'
 
         Pre-aggregated convenience columns (for MetricSpec.suggest_weights):
-          NetNewACV_4Q_sum, CloudSeats_4Q_sum, DCSeats_4Q_sum
+          NetNewACV_4Q_sum, CloudSeats_4Q_sum, OnPremSeats_4Q_sum
 
      Includes intentional variety:
        - Mostly veteran ICs with full 4Q history
@@ -109,14 +109,14 @@ def generate_hierarchy_csv():
                             else:
                                 q_cloud.append(max(0, int(q / 5000 * np.random.uniform(0.6, 1.4))))
 
-                        # --- DCSeats: negatively correlated with ACV
-                        dc_baseline = max(0, 60 - baseline_acv / 8000) if tenure != 'brand_new' else 0
-                        q_dc = []
+                        # --- OnPremSeats: negatively correlated with ACV
+                        onprem_baseline = max(0, 60 - baseline_acv / 8000) if tenure != 'brand_new' else 0
+                        q_onprem = []
                         for q in q_acv:
                             if q == 0 and tenure == 'brand_new':
-                                q_dc.append(0)
+                                q_onprem.append(0)
                             else:
-                                q_dc.append(max(0, int(dc_baseline * np.random.uniform(0.5, 1.5))))
+                                q_onprem.append(max(0, int(onprem_baseline * np.random.uniform(0.5, 1.5))))
 
                         # --- ExpansionSpent (LTM): negatively correlated
                         if tenure == 'brand_new':
@@ -149,8 +149,8 @@ def generate_hierarchy_csv():
                         # --- Forward-looking columns (white-space planning)
                         # Current installed seats of Product X (proportional)
                         current_seats = max(0, int(np.random.uniform(20, 500)))
-                        # Total knowledge workers in the territory
-                        knowledge_workers = max(current_seats + 50,
+                        # Total employees in the territory
+                        employee_count = max(current_seats + 50,
                                                 int(np.random.uniform(200, 5000)))
                         # Unmigrated seats — the gate metric. ~12% of ICs
                         # are fully migrated (0 unmigrated => gate fails).
@@ -194,11 +194,11 @@ def generate_hierarchy_csv():
                             'Q2_CloudSeats': q_cloud[1],
                             'Q3_CloudSeats': q_cloud[2],
                             'Q4_CloudSeats': q_cloud[3],
-                            # DCSeats by quarter (inverse secondary)
-                            'Q1_DCSeats': q_dc[0],
-                            'Q2_DCSeats': q_dc[1],
-                            'Q3_DCSeats': q_dc[2],
-                            'Q4_DCSeats': q_dc[3],
+                            # OnPremSeats by quarter (inverse secondary)
+                            'Q1_OnPremSeats': q_onprem[0],
+                            'Q2_OnPremSeats': q_onprem[1],
+                            'Q3_OnPremSeats': q_onprem[2],
+                            'Q4_OnPremSeats': q_onprem[3],
                             # Single-column LTM metric (inverse secondary)
                             'LTM_ExpansionSpent': round(ltm_expansion, 2),
                             # Boolean cert per quarter (proportional secondary)
@@ -212,7 +212,7 @@ def generate_hierarchy_csv():
                             'Best_Case_Adds':    round(best_case, 2),
                             # Forward-looking columns (white-space planning)
                             'Current_Seats_ProductX':  current_seats,
-                            'Knowledge_Workers_Count': knowledge_workers,
+                            'Employee_Count': employee_count,
                             'Unmigrated_Seats':        unmigrated_seats,
                             # Brand-new flag (for cascade_quota new_ic_attr)
                             'Is_Brand_New': is_brand_new,
@@ -220,7 +220,7 @@ def generate_hierarchy_csv():
                             # MetricSpec.suggest_weights (one row per IC)
                             'NetNewACV_4Q_sum':   round(sum(q_acv), 2),
                             'CloudSeats_4Q_sum':  sum(q_cloud),
-                            'DCSeats_4Q_sum':     sum(q_dc),
+                            'OnPremSeats_4Q_sum':     sum(q_onprem),
                         })
 
     df = pd.DataFrame(rows)
