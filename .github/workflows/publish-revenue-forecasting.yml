@@ -1,0 +1,65 @@
+name: Publish b2b-revenue-forecasting to PyPI
+
+# Runs only when started by hand from the Actions tab. Pick the branch to
+# publish from and type the version you expect; the job stops before
+# uploading if the package it built is a different version.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, exactly as the package declares it (for example 0.46.1)"
+        required: true
+        type: string
+
+jobs:
+  build-and-publish:
+    name: Test, build and publish to PyPI
+    runs-on: ubuntu-latest
+
+    # REQUIRED for PyPI Trusted Publishing (OIDC) - no token is stored anywhere
+    permissions:
+      id-token: write
+      contents: read
+
+    defaults:
+      run:
+        working-directory: hierarchical_sales_forecasting
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip build
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: Run tests
+        run: python -m pytest tests/ -q
+
+      - name: Build a binary wheel and a source tarball
+        run: |
+          rm -rf dist
+          python -m build
+
+      - name: Stop unless the built version is the one asked for
+        env:
+          WANTED: ${{ inputs.version }}
+        run: |
+          ls dist
+          test -f "dist/b2b_revenue_forecasting-${WANTED}.tar.gz" || {
+            echo "::error::Asked to publish ${WANTED}, but this branch builds a different version."
+            exit 1
+          }
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: hierarchical_sales_forecasting/dist/
