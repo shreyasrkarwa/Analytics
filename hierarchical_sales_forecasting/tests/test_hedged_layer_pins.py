@@ -23,6 +23,7 @@ from b2b_revenue_forecasting import (
     SalesHierarchy, QuotaCascader, MetricSpec, HedgeByDepth,
     Pin, apply_pins,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 TAXONOMY = ['regional', 'team', 'rep']
@@ -166,7 +167,7 @@ def test_infeasible_protected_exceeds_pin():
     long = _long()
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        edited, rep = apply_pins(long, [Pin('T1', 800_000.0)],
+        edited, rep = apply_pins_allow(long, [Pin('T1', 800_000.0)],
                                  freeze_nodes=['r1'], row_keys=[])
     e = _ix(edited)
     r = rep.iloc[0]

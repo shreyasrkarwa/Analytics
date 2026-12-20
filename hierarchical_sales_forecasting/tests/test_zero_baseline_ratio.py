@@ -27,6 +27,7 @@ from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, enforce_identities,
     reconcile, HedgeByDepth,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -136,14 +137,14 @@ def test_fallbacks_and_silence():
              cascaded_quota=0.0)])
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        e, _ = apply_pins(df, [Pin('a', 100.0, basis='cascaded')],
+        e, _ = apply_pins_allow(df, [Pin('a', 100.0, basis='cascaded')],
                           hedge={1: 1.1})
     ix = e.set_index('node_id')
     assert abs(ix.loc['a', 'base_quota'] - 100.0 / 1.1) < 0.05
     # no hedge, nothing to infer from -> 1.0, warned with source
     with warnings.catch_warnings(record=True) as w2:
         warnings.simplefilter('always')
-        e2, _ = apply_pins(df, [Pin('a', 100.0, basis='cascaded')])
+        e2, _ = apply_pins_allow(df, [Pin('a', 100.0, basis='cascaded')])
     ix2 = e2.set_index('node_id')
     assert abs(ix2.loc['a', 'base_quota'] - 100.0) < 0.05
     m = [str(x.message) for x in w2 if 'zero-baseline' in str(x.message)]
@@ -152,7 +153,7 @@ def test_fallbacks_and_silence():
     z = _zeroed()
     with warnings.catch_warnings(record=True) as w3:
         warnings.simplefilter('always')
-        _e, _ = apply_pins(z, [Pin('r1', 250_000.0)])
+        _e, _ = apply_pins_allow(z, [Pin('r1', 250_000.0)])
     assert not [x for x in w3 if 'zero-baseline' in str(x.message)]
     print("  hedge= authoritative; loud 1.0 fallback; no noise for "
           "untouched rows")
@@ -177,9 +178,9 @@ def test_62_receipts():
                             target_col='tgt',
                             taxonomy=['region', 'team', 'rep'],
                             metrics=KW, hedge_multiplier=1.1)
-        e, _ = apply_pins(q, [Pin('r1', 700.0, scope={'product': 'A'}),
+        e, _ = apply_pins_allow(q, [Pin('r1', 700.0, scope={'product': 'A'}),
                               Pin('r1', 300.0, scope={'product': 'B'})])
-        f, _ = apply_pins(e, [Pin('r1', 1100.0)])
+        f, _ = apply_pins_allow(e, [Pin('r1', 1100.0)])
     ix = f.set_index(['node_id', 'product'])
     assert abs(ix.loc[('r1', 'A'), 'base_quota'] - 770.0) < 0.05
     assert abs(ix.loc[('r1', 'B'), 'base_quota'] - 330.0) < 0.05
@@ -187,7 +188,7 @@ def test_62_receipts():
     # the filer's 'observed' drift reproduces only via OVERLAP (#63):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        g, _ = apply_pins(e, [Pin('r1', 1100.0),
+        g, _ = apply_pins_allow(e, [Pin('r1', 1100.0),
                               Pin('r1', 0.0, scope={'product': 'B'})],
                           on_conflict='allow')   # deliberate: #63 doc
     ixg = g.set_index(['node_id', 'product'])

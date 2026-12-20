@@ -3,6 +3,211 @@
 All notable changes to `b2b_revenue_forecasting` are documented here.
 This project loosely follows [Semantic Versioning](https://semver.org/).
 
+## [0.47.0] — 2026-12
+
+Closes the whole BFR feedback batch: issues
+[#70](https://github.com/shreyasrkarwa/Analytics/issues/70) through
+[#105](https://github.com/shreyasrkarwa/Analytics/issues/105) (BFR-01 …
+BFR-36). The repros in the P0 bugs reproduced exactly as filed on 0.46.0
+(`+37.04, +74.07, −111.11` for a −333.33 contraction; `3 × 33.33 = 99.99`;
+a zero-base leaf taking a third of the pool). The package now runs end to
+end — plan targets → territory targets → pins / locks / floors / uplift →
+sub-period phasing → person targets → verify → publish — with integer-unit
+conservation at every step.
+
+### ⚠️ Changed defaults (breaking)
+| | 0.46 | 0.47 | To get the old behaviour |
+|---|---|---|---|
+| Negative targets (#70) | zeroed / sign-flipped silently | `sign_policy="error"` raises `NegativeTargetError` | there is none worth keeping; use `"signed"` or `"nonnegative"` |
+| Rounding (#71) | `round(x, 2)` per row | `unit=0.01`, `rounding="largest_remainder"` | `unit=None` or `rounding="independent"` |
+| Zero-metric leaves with explicit `metrics=` (#72) | equal "new IC" carve-out, per sibling set | no carve-out; when opted in it is pool-scoped | `new_ic_rule="all_metrics_zero"`, `new_ic_scope="siblings"` |
+| `apply_pins(on_overshoot=)` (#73) | `"allow"`: identity-broken frame + warning | `"error"`: raises `PinConflictError` | `"report"` (input returned untouched). `"allow"` is a deprecated alias of `"report"`; `"scale_pins"` was renamed `"scale_approved_pins"` |
+
+`feasible` in the `apply_pins` report now means "the pin is at its total
+and no identity is broken". A root pin (a deliberate re-target) and a
+fully specified partition whose deltas cancel are therefore feasible.
+
+25 existing tests documented the old defaults. Three now name the old
+carve-out rule explicitly; 22 pin tests need an identity-broken frame as a
+fixture (or pin the sibling engine's own bookkeeping) and reach that
+unchanged engine through `tests/_legacy.py`.
+
+### Added — cascade
+- **Signed targets** (BFR-01, #70): `cascade_many(sign_policy=)` /
+  `cascade_quota(sign_policy=)`. `"signed"` cascades −T as the exact mirror
+  of +T (children take the parent's sign, the carve-out is off, zero-weight
+  leaves get exactly 0). `"nonnegative"` drops negative rows into the
+  dropped-targets frame with `reason="negative_target"`.
+  `Pin(..., allow_negative=True)`; `apply_pins`, `transfer`,
+  `redistribute`, `reallocate`, `concentrate` and `resplit_by_metric` edit
+  negative cascades through the same mirror. The "Overrides … exceeding its
+  pool" warning no longer fires when no override was passed.
+- **Exact units** (BFR-02, #71): money is split per (cascade, parent) by
+  largest remainder against the parent's already-rounded units, for the
+  base and the hedged layer. `tie_break="stable" | "by_key" |
+  "largest_value"`; identical input gives byte-identical output. A zero
+  target yields exact zeros. Pin editors settle their result in whole units
+  too.
+- **Zero-metric policy** (BFR-03, #72): `allocation_reason` on every row
+  (`metric`, `new_ic_carve_out`, `equal_fallback`, `metric_fallback`,
+  `override`, `excluded`, `gated`, `target`); `ZeroMetricAllocationWarning`
+  with count and amount; `new_ic_scope="pool"` makes an opted-in carve-out
+  independent of hierarchy shape.
+- **Floors** (BFR-08, #77): `floor_col=` / `floors=` reserve committed
+  amounts first and split only the remainder. Unmatched floors raise
+  `FloorError`; floors above the target follow
+  `on_floor_exceeds_target="error" | "scale" | "report"`.
+- **Cross-measure identities** (BFR-11, #80): `Identity(total, components,
+  measure_col, mode="derive_total" | "check" | "constrain")` and
+  `shared_weights_across=[...]`. Source bridge gaps are cascaded as
+  `<total>__bridge_gap` and listed in `attrs['identity_report']`.
+- **Weight fallback ladder** (BFR-12, #81): `weight_fallback=[["product"],
+  MetricSpec("alt"), "equal"]` — a list of key names means "the same metric
+  at that coarser grain". Output carries `weight_tier`, `weight_source`,
+  `weight_value`.
+- **Reference stability** (BFR-15, #84): `reference=` keeps every published
+  cent that is still a valid rounding; `attrs['reference_report']` lists
+  each changed node with `allocation_changed` or `rounding_residual`.
+- **Declarative pools** (BFR-19, #88): `pool_map` (dict remap with
+  `<col>__source` audit column, or a callable writing `pool_col`),
+  `exclusive_pools`, `excluded` (pinned at 0, `allocation_reason
+  ="excluded"`), `pending="block_and_report" | "error"`, and
+  `attrs['routing_summary']` proving input = allocated + blocked + dropped.
+- **Leaf allocation** (BFR-21, #90): `allocate_at="leaf"`,
+  `rollup_levels=`.
+- **Per-group drivers and shares** (BFR-23, #92): `metrics_by_group=`;
+  un-rounded `share_of_parent` / `share_of_pool`.
+
+### Added — pins, locks, solver
+- **`apply_pins`** gains `absorb="siblings" | "nearest" | "pool" |
+  <level>`, `max_absorb_level`, `count_pinned_as_net`, `locks=`,
+  `on_error="raise" | "collect"`, `unit`, `allow_duplicate_refs` (BFR-04,
+  06, 07, 13 — #73, #75, #76, #82). The non-sibling modes and locks run on
+  a new joint engine that applies pins deepest-first and nets each
+  absorbing region, so the result does not depend on pin order.
+- **`Lock(node, vector=None, grain, basis, version, ref)`** (BFR-07, #76).
+- **`PinConflictError`** (`cell`, `pins`, `locks`, `floors`, `residual`,
+  `candidate_absorbers`), `EmptyScopeError`, `validate_pins(by="pin")`
+  (BFR-13, #82). Messages are capped at 1,500 characters.
+- **Pin identity and audit** (BFR-18, #87): `Pin(ref=, meta=,
+  base_version=, status=)`, duplicate-ref detection, `bfr.ledger(frame)`
+  (leaf-grain, nets to zero per cascade; origins `user`, `absorb`,
+  `auto_parent`, `auto_hold`, `lock`, `scale`), `carry_forward()`.
+- **Scope matching** (BFR-22, #91): `"3"` and `3` match the same rows;
+  `Pin(null="exact" | "wildcard", coerce=, on_empty=)`; `None` matches
+  nulls exactly by default.
+- **`solve_pins`** (BFR-05, #74) with locks, `floors_col` and
+  `floor_exceptions` (BFR-08), `Pin.tolerance` /
+  `rounding_policy="min_correction"` (BFR-09, #78), minimal conflict sets
+  by deletion filter (BFR-13), `objective="min_changes_vs_reference"`
+  (BFR-15), `decompose=`, `time_limit_s`, `warm_start`, `n_jobs` (BFR-26,
+  #95). Among minimum-movement solutions it picks the one closest to a
+  proportional spread. Needs the `[solver]` extra (SciPy ≥ 1.9).
+- **`suggest_tie_out`** (BFR-24, #93): `method="pro_rata" | "min_abs"`,
+  `adjustable="pins" | "unpinned"`.
+- **`explain(baseline, final, ledger)`** (BFR-25, #94).
+
+### Added — layers and plumbing
+- **`apply_uplift`**, **`pins_to_base`**, **`UpliftRule`** (BFR-10, #79).
+- **`verify`** (BFR-14, #83); `reconcile` now checks negative rows.
+- **`from_leaves`**, **`to_leaves`** (BFR-16, #85).
+- **`build_crosswalk`**, **`remap`** (BFR-17, #86).
+- **`build_leaf_metrics`** (BFR-20, #89).
+- **`phase`** (BFR-27, #96).
+
+### Added — people and publication (epic BFR-29, #98)
+- **`Assignments.from_frame`**, **`assign_targets`**, `PersonTargets`
+  (BFR-30, #99). Withheld reasons: `vacant`, `invalid_interval`,
+  `overlap`, `unmapped`, `split_not_100`.
+- **`TargetPolicy`**, `StartCutoff`, `Proration`, **`apply_policies`**
+  (BFR-31, #100).
+- **`RoleAdapter`**, `register_role` (BFR-32, #101).
+- **`manager_targets`** (BFR-33, #102).
+- **`apply_roster_changes`** (BFR-34, #103).
+- **`person_bridge`**, `verify(people=, downstream=)` (BFR-35, #104).
+- **`publish`** (BFR-36, #105) and **`TargetPlan`** (BFR-29).
+- `examples/end_to_end_people.py`.
+
+### Packaging (BFR-28, #97)
+- `license="MIT"` and a `LICENSE` file (metadata no longer says UNKNOWN);
+  `py.typed`; `MANIFEST.in` ships the changelog and tests in the sdist.
+- `bfr.require(">=0.47")`; `__version__` lives in `_version.py` and
+  `setup.py` reads it. A test fails if the installed metadata disagrees.
+- Dependency bounds: `pandas>=1.3,<4`, `numpy>=1.19,<3`, `networkx>=2.5,<4`;
+  extras `solver`, `parquet`, `test`, `all`.
+- Warning hierarchy `BFRWarning` → `ZeroMetricAllocationWarning`,
+  `NegativeTargetWarning`, `IdentityBreakWarning`, `ZeroBaselineWarning`
+  (all still `UserWarning`s).
+
+### Design decisions worth knowing
+- In `apply_pins`, a lock holds its envelope **per cascade row**, which is
+  stricter than its `grain` when the grain is coarser than the cascade
+  keys. `solve_pins` enforces exactly one equality per grain tuple.
+- A grain tuple present in the data but absent from an explicit
+  `Lock.vector` is locked at 0, as the issue specifies.
+- Floors and `allocate_at="leaf"` work on the base layer and require
+  `hedge_multiplier=1.0`; add overassignment afterwards with
+  `apply_uplift`.
+- `solve_pins(fallback="local")` leaves an unsolvable component at its
+  baseline, warns, and sets `report.ok = False`; `TargetPlan.apply` uses
+  `fallback="global"` and raises.
+- `warm_start` is accepted when it already satisfies a component. SciPy's
+  HiGHS interface has no warm-start entry point, so it is not used to seed
+  a solve.
+- Full-seat targets are day-sliced within a sub-period. With
+  `Proration("months")` a start on or before the cutoff makes the whole
+  month count, so that month's personal target can exceed its full-seat
+  amount; the factor is recorded on the row.
+- `manager_targets` de-duplicates nested nodes per sub-period.
+- CSV output of `publish` is byte-reproducible. Parquet is written by
+  pyarrow and has not been exercised by this test suite.
+
+### Tests
+`tests/test_bfr_core.py`, `test_bfr_cascade.py`, `test_bfr_pins.py`,
+`test_bfr_solver.py`, `test_bfr_layers.py`, `test_bfr_people.py` — 122
+tests, one or more per acceptance criterion, named `test_bfrNN_*`.
+
+### Documentation
+- **README rewritten** as a short front page (what it does, install, one
+  worked example, a map from task to function). It is also the PyPI
+  description. The per-release feature notes that used to make up most of
+  the README moved, unchanged in substance, to
+  `docs/feature-notes-by-release.md`.
+- **New guides in `docs/`**: Getting started, Concepts, Cascading targets,
+  Adjusting a plan, People / phasing / policies, Verify and publish,
+  Pipeline and forecast checks, Upgrading, and an API reference generated
+  from the docstrings (`python docs/_build_api_reference.py`).
+- **The docs are executed.** `tests/test_docs_examples.py` runs every
+  Python block in `README.md` and `docs/*.md`, checks relative links, and
+  fails if a public name is missing from the API reference.
+- `help(b2b_revenue_forecasting)` now gives the planning cycle and a
+  runnable first cascade. `CONTRIBUTING.md` added.
+- PyPI metadata: shorter summary, planning-oriented keywords and
+  classifiers, a Documentation link, and project links that point at the
+  repository's actual default branch (`master`; they said `main`).
+
+### Changed — example and test data
+_(First shipped in 0.46.1; listed here for completeness.)_
+- All sample data, docstrings, comments and tests now use generic names
+  (`ProductA`/`ProductB`/`ProductC`, `Cloud`/`OnPrem`, `sales_motion`,
+  `product_line`, `employee_count`, `onprem_seats`, `l3_region` …). The
+  demo CSVs were regenerated, so their column names changed
+  (the on-prem seat columns, for example). No function, argument or output
+  column of the library was renamed.
+
+### Fixed — found while writing the guides
+- `phase()` output can be passed straight to `assign_targets` /
+  `manager_targets`. Curve provenance columns (`curve_id`,
+  `curve_version`, …) were treated as cell dimensions; when a curve had no
+  id they were null, `apply_policies` raised `TypeError`, and the
+  person-stage `verify` reported every cell as missing. `TargetPlan` was
+  unaffected because it dropped those columns itself.
+- Person-stage `verify` no longer drops rows whose dimension value is
+  missing (None / NaN) from the cell-conservation check.
+- `cascade_many(group_keys=[])` raised pandas' "No group keys passed!".
+  It now explains the single-tree pattern (`group_keys=[<top taxonomy
+  column>]`). A bare string is accepted for a single key.
+
 ## [0.46.1] — 2026-12
 
 Documentation and sample-data release. **No behaviour change**: apart

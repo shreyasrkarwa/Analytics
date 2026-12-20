@@ -26,6 +26,7 @@ from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, enforce_identities,
     reconcile,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -58,7 +59,7 @@ def test_overshoot_surfaced():
     print(SEPARATOR)
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        e, rep = apply_pins(_quotas(), OVERPINS)
+        e, rep = apply_pins_allow(_quotas(), OVERPINS)
     over = pd.DataFrame(e.attrs['overshoot_report'])
     print(over.to_string(index=False))
     assert len(over) == 2                          # T1 x both quarters
@@ -106,7 +107,7 @@ def test_error_policy():
     print("TEST 3: on_overshoot='error' raises with the offenders")
     print(SEPARATOR)
     try:
-        apply_pins(_quotas(), OVERPINS, on_overshoot='error')
+        apply_pins_allow(_quotas(), OVERPINS, on_overshoot='error')
         raise AssertionError('expected ValueError')
     except ValueError as e:
         assert 'T1' in str(e) and 'scale_pins' in str(e)
@@ -166,7 +167,7 @@ def test_undershoot_left():
     q = _quotas()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, _ = apply_pins(q, [Pin('r1', 100_000.0),
+        e, _ = apply_pins_allow(q, [Pin('r1', 100_000.0),
                               Pin('r2', 100_000.0)])   # 200K vs 600K T1
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')

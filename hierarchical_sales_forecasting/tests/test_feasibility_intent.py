@@ -19,6 +19,7 @@ import sys
 sys.path.insert(0, '.')
 
 from b2b_revenue_forecasting import cascade_many, MetricSpec, Pin, apply_pins
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -39,7 +40,7 @@ def _quotas():
 def _run(pins, **kw):
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        e, rep = apply_pins(_quotas(), pins, **kw)
+        e, rep = apply_pins_allow(_quotas(), pins, **kw)
     absorb_warns = [x for x in w
                     if 'could not be absorbed' in str(x.message)]
     return e, rep, absorb_warns, w

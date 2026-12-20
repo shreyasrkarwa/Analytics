@@ -1,0 +1,9 @@
+include LICENSE
+include README.md
+include CHANGELOG.md
+include CONTRIBUTING.md
+include requirements.txt
+include b2b_revenue_forecasting/py.typed
+recursive-include docs *.md *.py
+recursive-include examples *.py
+recursive-include tests *.py *.csv

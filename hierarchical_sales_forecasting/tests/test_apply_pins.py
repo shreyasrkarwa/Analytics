@@ -24,6 +24,7 @@ from b2b_revenue_forecasting import (
     Pin,
     apply_pins,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 TAXONOMY = ['regional', 'team', 'rep']
@@ -161,7 +162,7 @@ def test_infeasible_pin():
     # T1's Q1 pool is 1M; pin r1 to 5M total -> siblings can't absorb
     with warnings.catch_warnings(record=True) as wlog:
         warnings.simplefilter('always')
-        edited, report = apply_pins(quotas, [Pin('r1', 5_000_000.0)])
+        edited, report = apply_pins_allow(quotas, [Pin('r1', 5_000_000.0)])
     rep = report.iloc[0]
     assert not rep['feasible'] and rep['unabsorbed'] > 0
     assert (edited['base_quota'] >= -0.01).all()          # never negative

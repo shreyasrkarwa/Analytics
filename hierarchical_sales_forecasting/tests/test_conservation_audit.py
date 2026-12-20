@@ -25,6 +25,7 @@ from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, enforce_identities,
     reconcile,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -77,7 +78,7 @@ def test_target_total_catches_floated_root():
     q, targets = _quotas()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, _ = apply_pins(q, [Pin('r1', 900_000.0),
+        e, _ = apply_pins_allow(q, [Pin('r1', 900_000.0),
                               Pin('r2', 1_500_000.0)],
                           on_overshoot='allow')      # 2.4M vs 2M plan
         f, _ = enforce_identities(e, anchor='leaves')

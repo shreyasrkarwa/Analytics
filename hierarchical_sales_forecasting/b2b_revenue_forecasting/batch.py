@@ -10,20 +10,28 @@ loop — and with it all the correctness work the package already does
 (value coercion, self-loop/collision handling, DAG validation, root
 never gated, per-depth reconciliation of the base layer).
 """
+import dataclasses
 import warnings
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
+import networkx as nx
+import numpy as np
 import pandas as pd
 
+from b2b_revenue_forecasting import _cents
+from b2b_revenue_forecasting.errors import (
+    BFRWarning, FloorError, IdentityBreakWarning, NegativeTargetError,
+    NegativeTargetWarning,
+)
 from b2b_revenue_forecasting.hierarchy import SalesHierarchy
 from b2b_revenue_forecasting.metric_spec import MetricSpec
-from b2b_revenue_forecasting.quota_cascader import QuotaCascader
+from b2b_revenue_forecasting.quota_cascader import QuotaCascader, HedgeByDepth
 
 _WEIGHTS_MODES = ("global", "per_group")
 _ON_ERROR = ("skip", "raise")
 
 
-def cascade_many(
+def _cascade_many_core(
     hierarchy_df: pd.DataFrame,
     target_df: pd.DataFrame,
     group_keys: List[str],
@@ -48,11 +56,26 @@ def cascade_many(
     verbose: bool = False,
     return_dropped: bool = False,
     attach_metrics: Union[bool, List[str]] = False,
+    sign_policy: str = "error",
+    unit: Optional[float] = 0.01,
+    rounding: str = "largest_remainder",
+    tie_break: str = "stable",
+    reference: Optional[pd.DataFrame] = None,
+    keep_unaffected: bool = True,
+    allocate_at: str = "top_down",
+    rollup_levels: Optional[List[str]] = None,
+    weight_fallback: Optional[List[Any]] = None,
+    fallback_scope: str = "cascade",
+    return_provenance: bool = True,
+    _shared_keys: Tuple[str, ...] = (),
+    _excluded: Optional[Dict[str, list]] = None,
     **cascade_kwargs: Any,
 ) -> Union[Tuple[pd.DataFrame, pd.DataFrame],
            Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
     """
     Cascade many targets across many segment combinations in one call.
+    (Engine behind the public :func:`cascade_many`, which adds pools,
+    floors, identities and per-group metric maps on top.)
 
     For each unique combination of `group_keys` found in `target_df`:
       1. `hierarchy_df` is filtered to that combination (on whichever
@@ -279,8 +302,71 @@ def cascade_many(
     if level_names is None:
         level_names = list(taxonomy)
 
-    # group_keys that can actually slice hierarchy_df
-    filter_keys = [k for k in group_keys if k in hierarchy_df.columns]
+    # group_keys that can actually slice hierarchy_df (keys whose weights
+    # are SHARED across their values never slice it — BFR-11)
+    filter_keys = [k for k in group_keys if k in hierarchy_df.columns
+                   and k not in _shared_keys]
+
+    if sign_policy not in ("error", "signed", "nonnegative"):
+        raise ValueError("sign_policy must be 'error', 'signed' or "
+                         f"'nonnegative', got '{sign_policy}'.")
+    if rounding not in _cents.ROUNDINGS:
+        raise ValueError(f"rounding must be one of {_cents.ROUNDINGS}, "
+                         f"got '{rounding}'.")
+    if tie_break not in _cents.TIE_BREAKS:
+        raise ValueError(f"tie_break must be one of {_cents.TIE_BREAKS}, "
+                         f"got '{tie_break}'.")
+    if allocate_at not in ("top_down", "leaf"):
+        raise ValueError("allocate_at must be 'top_down' or 'leaf', "
+                         f"got '{allocate_at}'.")
+    if fallback_scope not in ("siblings", "cascade"):
+        raise ValueError("fallback_scope must be 'siblings' or 'cascade', "
+                         f"got '{fallback_scope}'.")
+    _exact = unit is not None and rounding == "largest_remainder"
+
+    # ---- Sign policy (BFR-01): never a silent zero ---------------------
+    _neg_dropped: Optional[pd.DataFrame] = None
+    _tnum = pd.to_numeric(target_df[target_col], errors="coerce")
+    _neg = _tnum < 0
+    if bool(_neg.any()):
+        if sign_policy == "error":
+            bad = target_df.loc[_neg]
+            raise NegativeTargetError(
+                f"cascade_many: {int(_neg.sum())} target row(s) are "
+                f"negative (total {float(_tnum[_neg].sum()):,.2f}). Pass "
+                f"sign_policy='signed' to cascade them with their sign "
+                f"preserved, or 'nonnegative' to drop them into the "
+                f"dropped-targets frame (reason='negative_target'). "
+                f"First rows: {bad.head(5).to_dict('records')}",
+                rows=bad.to_dict("records"),
+                total=float(_tnum[_neg].sum()))
+        if sign_policy == "nonnegative":
+            _neg_dropped = target_df.loc[_neg].assign(
+                reason="negative_target")
+            warnings.warn(
+                f"cascade_many: {int(_neg.sum())} negative target row(s) "
+                f"totalling {float(_tnum[_neg].sum()):,.2f} were NOT "
+                f"cascaded (sign_policy='nonnegative'); they are in the "
+                f"dropped-targets frame with reason='negative_target'.",
+                NegativeTargetWarning, stacklevel=3)
+            target_df = target_df.loc[~_neg]
+
+    # ---- Reference cents (BFR-15) --------------------------------------
+    _ref_lookup: Dict[tuple, Dict[str, Tuple[float, float]]] = {}
+    _ref_keys: List[str] = []
+    if reference is not None and len(reference):
+        _ref_keys = [c for c in target_df.columns
+                     if c != target_col and c in reference.columns]
+        _rb = ("base_quota" if "base_quota" in reference.columns
+               else "cascaded_quota")
+        for kv, grp in (reference.groupby(_ref_keys, sort=False,
+                                          dropna=False)
+                        if _ref_keys else [((), reference)]):
+            if not isinstance(kv, tuple):
+                kv = (kv,)
+            _ref_lookup[tuple(kv)] = {
+                str(n): (float(b), float(c)) for n, b, c in zip(
+                    grp["node_id"], grp[_rb], grp["cascaded_quota"])}
 
     # Direction-mismatch policy (issue #19): with per_group suggestion,
     # a warning per (group x metric) floods the output. Unless the
@@ -361,12 +447,38 @@ def cascade_many(
                 )
             root = str(roots[0])
 
+            # 2b. Weight-fallback ladder (BFR-12): coarser-grain tiers of
+            # the SAME metric are materialised as synthetic columns.
+            _tier_cols: List[str] = []
+            _coarse_tiers: Dict[int, str] = {}
+            for _ti, _ent in enumerate(weight_fallback or [], start=1):
+                if (isinstance(_ent, (list, tuple)) and _ent
+                        and all(isinstance(x, str) for x in _ent)):
+                    _coarse = hierarchy_df
+                    for k in filter_keys:
+                        if k in _ent:
+                            _coarse = _coarse[_coarse[k] == combo_dict[k]]
+                    _num = [c for c in hierarchy_df.columns
+                            if c not in taxonomy and c not in group_keys
+                            and c != target_col
+                            and pd.api.types.is_numeric_dtype(
+                                hierarchy_df[c])]
+                    _agg = (_coarse.groupby(list(taxonomy), sort=False,
+                                            dropna=False)[_num].sum()
+                            .rename(columns={c: f"__t{_ti}__{c}"
+                                             for c in _num})
+                            .reset_index())
+                    df_slice = df_slice.merge(_agg, on=list(taxonomy),
+                                              how="left")
+                    _tier_cols += [f"__t{_ti}__{c}" for c in _num]
+                    _coarse_tiers[_ti] = "grain:" + "+".join(_ent)
+
             # 3. Build the hierarchy ONCE for this combination
             h = SalesHierarchy()
             metric_cols = [c for c in hierarchy_df.columns
                            if c not in taxonomy and c not in group_keys
                            and c != target_col
-                           and c not in (metadata_cols or [])]
+                           and c not in (metadata_cols or [])] + _tier_cols
             h.from_dataframe(df_slice, path_cols=taxonomy,
                              metrics_cols=metric_cols,
                              brand_new_col=brand_new_col,
@@ -513,22 +625,171 @@ def cascade_many(
             _unallocated_total = 0.0
             _zero_events: List[Dict[str, Any]] = []    # issue #66
             _carveouts: set = set()
+            # Excluded leaves (BFR-19) are pinned at exactly 0.
+            _excl_ids: List[str] = []
+            if _excluded:
+                _inv = {str(o): sn for sn, o in (h.id_map or {}).items()}
+                _m = pd.Series(False, index=df_slice.index)
+                for _c, _vals in _excluded.items():
+                    if _c in df_slice.columns:
+                        _m |= df_slice[_c].isin(list(_vals))
+                for _lv in df_slice.loc[_m, taxonomy[-1]].dropna().unique():
+                    _nid = _inv.get(str(_lv), str(_lv))
+                    if _nid in h.graph and _nid != root:
+                        _excl_ids.append(_nid)
             for trow, row_metrics, row_gates, _src in row_plans:
                 target = float(trow[target_col])
-                quotas = cascader.cascade_quota(
-                    root, target,
-                    hedge_multiplier=hedge_multiplier,
-                    metrics=row_metrics,
-                    gate_metrics=row_gates,
-                    verbose=verbose,
-                    **cascade_kwargs,
-                )
+                call_kwargs = dict(cascade_kwargs)
+                if _excl_ids:
+                    _ov = dict(call_kwargs.get("new_ic_overrides") or {})
+                    _ov.update({i: 0.0 for i in _excl_ids})
+                    call_kwargs["new_ic_overrides"] = _ov
+                # ---- weight-fallback ladder (BFR-12) ------------------
+                _tier_offset = 0
+                _tier_names: Dict[int, str] = {0: "primary"}
+                if weight_fallback:
+                    ladder: List[Any] = []
+                    for _ti, _ent in enumerate(weight_fallback, start=1):
+                        if isinstance(_ent, str) and _ent == "equal":
+                            ladder.append("equal")
+                            _tier_names[_ti] = "equal"
+                        elif isinstance(_ent, MetricSpec):
+                            ladder.append(_ent)
+                            _tier_names[_ti] = _ent.name
+                        elif _ti in _coarse_tiers:
+                            if not row_metrics:
+                                raise ValueError(
+                                    "weight_fallback grain tiers need an "
+                                    "explicit primary metrics= slate.")
+                            ladder.append([
+                                dataclasses.replace(
+                                    m, columns=[
+                                        f"__t{_ti}__{c}" for c in (
+                                            m.resolved_columns()
+                                            if m.columns is not None
+                                            else [m.name])])
+                                for m in row_metrics])
+                            _tier_names[_ti] = _coarse_tiers[_ti]
+                        elif (isinstance(_ent, (list, tuple)) and all(
+                                isinstance(x, MetricSpec) for x in _ent)):
+                            ladder.append(list(_ent))
+                            _tier_names[_ti] = "+".join(
+                                m.name for m in _ent)
+                        else:
+                            raise ValueError(
+                                f"weight_fallback entry {_ent!r} must be a "
+                                f"MetricSpec, a list of group-key names "
+                                f"(coarser grain) or 'equal'.")
+                    if "equal" not in ladder:
+                        # no implicit equal split: an exhausted ladder is
+                        # an error, never a silent basis change
+                        pass
+                    if fallback_scope == "cascade" and row_metrics:
+                        def _has_signal(slate):
+                            return any(
+                                m.weight > 0 and cascader.
+                                _aggregate_node_metric(root, m) != 0.0
+                                for m in slate)
+                        if not _has_signal(row_metrics):
+                            for _k, _ent in enumerate(ladder, start=1):
+                                if isinstance(_ent, str):
+                                    break
+                                _sl = [_ent] if isinstance(
+                                    _ent, MetricSpec) else _ent
+                                if _has_signal(_sl):
+                                    row_metrics = _sl
+                                    _tier_offset = _k
+                                    ladder = ladder[_k:]
+                                    break
+                    call_kwargs["on_zero_metric"] = "fallback"
+                    call_kwargs["metric_fallback"] = (
+                        ladder if ladder else ["equal"])
+                    if "equal" not in ladder and ladder:
+                        call_kwargs["metric_fallback"] = ladder
+                call_kwargs.setdefault("sign_policy", sign_policy)
+                _tw: List[warnings.WarningMessage] = []
+                with warnings.catch_warnings(record=True) as _tw:
+                    warnings.simplefilter("always")
+                    if allocate_at == "leaf":
+                        quotas = _leaf_allocate(
+                            cascader, root, target, row_metrics, row_gates,
+                            hedge_multiplier, call_kwargs)
+                    else:
+                        quotas = cascader.cascade_quota(
+                            root, target,
+                            hedge_multiplier=hedge_multiplier,
+                            metrics=row_metrics,
+                            gate_metrics=row_gates,
+                            verbose=verbose,
+                            **call_kwargs,
+                        )
+                for _w in _tw:
+                    if (weight_fallback and issubclass(
+                            _w.category, BFRWarning)
+                            and "zero-metric" in str(_w.message)):
+                        continue    # the ladder made this an explicit choice
+                    if "has ZERO signal" in str(_w.message) \
+                            and weight_fallback:
+                        continue
+                    warnings.warn_explicit(_w.message, _w.category,
+                                           _w.filename, _w.lineno)
                 qdf = cascader.quotas_to_dataframe(
                     quotas, level_names=level_names,
                     unhedged_quotas="auto",
                     metadata_cols=metadata_cols,
                 )
                 qdf = qdf.rename(columns={"unhedged_quota": "base_quota"})
+                # ---- exact-unit rounding + shares (BFR-02 / BFR-23) ----
+                _refk = tuple(combo_dict.get(c, trow.get(c))
+                              for c in _ref_keys)
+                _finalize_layers(
+                    qdf, cascader, quotas, root, target, hedge_multiplier,
+                    unit=unit, rounding=rounding, tie_break=tie_break,
+                    overrides=call_kwargs.get("new_ic_overrides") or {},
+                    reference=(_ref_lookup.get(_refk)
+                               if (_ref_lookup and keep_unaffected)
+                               else None),
+                    leaf_flat=(allocate_at == "leaf"))
+                # ---- provenance (BFR-03 / BFR-12) ----------------------
+                _reasons = getattr(cascader, "allocation_reasons", {}) or {}
+                _gated = set(cascader.gated_nodes or ())
+                _relaxed = set(cascader.gate_relaxed_nodes or ())
+                qdf["allocation_reason"] = [
+                    "target" if p_ is None
+                    else "excluded" if n_ in _excl_ids
+                    else _reasons.get(
+                        n_, "gated" if (n_ in _gated
+                                        and n_ not in _relaxed) else "metric")
+                    for n_, p_ in zip(qdf["node_id"], qdf["parent"])]
+                if _tier_offset > 0:
+                    qdf["allocation_reason"] = qdf[
+                        "allocation_reason"].replace(
+                            {"metric": "metric_fallback"})
+                if return_provenance and weight_fallback:
+                    _prov = getattr(cascader, "share_provenance", {}) or {}
+                    _tiers, _srcs_, _vals = [], [], []
+                    for n_ in qdf["node_id"]:
+                        pv = _prov.get(n_)
+                        if pv is None:
+                            _tiers.append(np.nan)
+                            _srcs_.append(None)
+                            _vals.append(np.nan)
+                            continue
+                        t_ = int(pv["weight_tier"]) + _tier_offset
+                        if pv["weight_source"] == "equal":
+                            src_ = "equal"
+                        else:
+                            src_ = _tier_names.get(t_, pv["weight_source"])
+                        _tiers.append(t_)
+                        _srcs_.append(src_)
+                        _vals.append(pv["weight_value"])
+                    qdf["weight_tier"] = _tiers
+                    qdf["weight_source"] = _srcs_
+                    qdf["weight_value"] = _vals
+                if rollup_levels is not None and "level" in qdf.columns:
+                    qdf = qdf[qdf["level"].isin(list(rollup_levels))
+                              | qdf["is_leaf"]
+                              | qdf["parent"].isna()].reset_index(drop=True)
                 # Tag with group keys + sub-target identifiers + the target
                 for k, v in combo_dict.items():
                     qdf[k] = v
@@ -622,6 +883,8 @@ def cascade_many(
     # ---- Dropped-targets frame (issue #26) ------------------------------
     # Always available on the output's attrs; opt into an explicit third
     # return value with return_dropped=True.
+    if _neg_dropped is not None:
+        dropped_frames.append(_neg_dropped)
     if dropped_frames:
         dropped_long = pd.concat(dropped_frames, ignore_index=True)
     else:
@@ -648,6 +911,30 @@ def cascade_many(
     # columns batch-wide: combos WITHOUT renames emitted no column, so
     # concat left NaN where the contract says "the id itself".
     quotas_long.attrs["id_map"] = id_map_records
+    quotas_long.attrs["unit"] = unit if _exact else None
+    if "_raw_base" in quotas_long.columns:
+        if _ref_lookup:
+            _rr = []
+            _kcols = _ref_keys
+            for d in quotas_long.to_dict("records"):
+                rk = tuple(d[c] for c in _kcols)
+                rv = _ref_lookup.get(rk, {}).get(str(d["node_id"]))
+                if rv is None:
+                    continue
+                if abs(d["base_quota"] - rv[0]) > 1e-9:
+                    _rr.append({**{c: d[c] for c in _kcols},
+                                "node_id": d["node_id"],
+                                "is_leaf": d["is_leaf"],
+                                "reference": rv[0],
+                                "new": d["base_quota"],
+                                "delta": round(d["base_quota"] - rv[0], 6),
+                                "cause": (
+                                    "allocation_changed"
+                                    if abs(d["_raw_base"] - rv[0])
+                                    >= (unit or 0.01) else
+                                    "rounding_residual")})
+            quotas_long.attrs["reference_report"] = _cents.Records(_rr)
+        quotas_long = quotas_long.drop(columns=["_raw_base"])
     if "original_id" in quotas_long.columns:
         quotas_long["original_id"] = quotas_long["original_id"].where(
             quotas_long["original_id"].notna(), quotas_long["node_id"])
@@ -701,6 +988,984 @@ def cascade_many(
     if return_dropped:
         return quotas_long, weights_long, dropped_long
     return quotas_long, weights_long
+
+
+@dataclasses.dataclass
+class Identity:
+    """
+    A cross-measure identity ``total = sum(signed components)`` (BFR-11).
+
+    ``measure_col`` names the target_df column holding the measure
+    (e.g. "component"); ``components`` carry their own signs in the
+    data (churn rows are negative), so the identity is a plain sum.
+
+    mode
+        "derive_total" (default) — cascade the components, then derive
+            the total per node as an exact integer-unit sum. A source
+            row for ``total`` is used only to detect BRIDGE GAPS, which
+            are reported and cascaded as their own
+            ``<total>__bridge_gap`` component so nothing is hidden.
+        "check" — cascade everything independently and report per-node
+            gaps beyond ``tolerance``.
+        "constrain" — the cascaded total is authoritative; each node's
+            gap is pushed into ``residual_to`` (default: the first
+            component), keeping every measure tree-consistent.
+    """
+    total: str
+    components: List[str]
+    measure_col: str
+    mode: str = "derive_total"
+    tolerance: float = 0.0
+    residual_to: Optional[str] = None
+
+    def __post_init__(self):
+        if self.mode not in ("derive_total", "check", "constrain"):
+            raise ValueError("Identity.mode must be 'derive_total', "
+                             f"'check' or 'constrain', got '{self.mode}'.")
+        self.components = list(self.components)
+        if not self.components:
+            raise ValueError("Identity needs at least one component.")
+        if self.total in self.components:
+            raise ValueError("Identity.total cannot be one of its "
+                             "components.")
+
+    @property
+    def gap_name(self) -> str:
+        return f"{self.total}__bridge_gap"
+
+
+def cascade_many(
+    hierarchy_df: pd.DataFrame,
+    target_df: pd.DataFrame,
+    group_keys: List[str],
+    target_col: str,
+    taxonomy: List[str],
+    metrics: Optional[Union[
+        List[MetricSpec],
+        Callable[[Dict[str, Any]], Optional[List[MetricSpec]]],
+    ]] = None,
+    gate_metrics: Optional[Union[
+        List[MetricSpec],
+        Callable[[Dict[str, Any]], Optional[List[MetricSpec]]],
+    ]] = None,
+    hedge_multiplier: Union[float, Dict[str, float]] = 1.0,
+    suggest_config: Optional[Dict[str, Any]] = None,
+    weights_mode: str = "global",
+    level_names: Optional[List[str]] = None,
+    brand_new_col: Optional[str] = None,
+    metadata_cols: Optional[List[str]] = None,
+    on_error: str = "skip",
+    on_collision: str = "suffix",
+    verbose: bool = False,
+    return_dropped: bool = False,
+    attach_metrics: Union[bool, List[str]] = False,
+    *,
+    sign_policy: str = "error",
+    unit: Optional[float] = 0.01,
+    rounding: str = "largest_remainder",
+    tie_break: str = "stable",
+    floor_col: Optional[str] = None,
+    floors: Optional[pd.DataFrame] = None,
+    on_floor_exceeds_target: str = "error",
+    identities: Optional[List[Identity]] = None,
+    shared_weights_across: Optional[List[str]] = None,
+    weight_fallback: Optional[List[Any]] = None,
+    fallback_scope: str = "cascade",
+    return_provenance: bool = True,
+    reference: Optional[pd.DataFrame] = None,
+    keep_unaffected: bool = True,
+    pool_map: Optional[Union[Mapping[str, Mapping[Any, Any]],
+                             Callable[[Dict[str, Any]], Any]]] = None,
+    pool_col: str = "pool_id",
+    exclusive_pools: Optional[List[Any]] = None,
+    excluded: Optional[Dict[str, list]] = None,
+    pending: str = "block_and_report",
+    allocate_at: str = "top_down",
+    rollup_levels: Optional[List[str]] = None,
+    metrics_by_group: Optional[Mapping[Any, List[MetricSpec]]] = None,
+    metrics_by_group_keys: Optional[List[str]] = None,
+    **cascade_kwargs: Any,
+) -> Union[Tuple[pd.DataFrame, pd.DataFrame],
+           Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]]:
+    """
+    Cascade many targets across many segment combinations in one call.
+
+    For each unique combination of `group_keys` found in `target_df`:
+      1. `hierarchy_df` is filtered to that combination (on whichever
+         group_keys exist as hierarchy_df columns),
+      2. a SalesHierarchy is built ONCE (with all validation/coercion),
+      3. weights are resolved (fixed `metrics`, or suggested via
+         `suggest_config` — see `weights_mode`),
+      4. EVERY matching `target_df` row is cascaded against that prepared
+         hierarchy — so extra target_df columns (e.g. fiscal_quarter)
+         act as sub-targets and reuse the prepared group
+         ("prepare once / cascade many").
+
+    Parameters
+    ----------
+    hierarchy_df : pd.DataFrame
+        Long frame with taxonomy columns + metric/gate columns, one row
+        per leaf (rep/territory). May also carry the group_key columns
+        used to slice it (e.g. sales_motion, product_line).
+    target_df : pd.DataFrame
+        One row per cascade to run: group_key columns + `target_col`.
+        Any OTHER columns (e.g. fiscal_quarter) are treated as
+        sub-target identifiers — passed through to the output so each
+        cascade's rows are fully tagged.
+    group_keys : list[str]
+        Columns defining a combination. Every group_key must exist in
+        target_df; those that also exist in hierarchy_df are used to
+        filter it. The taxonomy root column may be one of them (typical:
+        ["sales_motion", "product_line", "regional"]).
+    target_col : str
+        Column in target_df holding the dollar target for that cascade.
+    taxonomy : list[str]
+        Hierarchy columns from root to leaf, passed to
+        SalesHierarchy.from_dataframe(path_cols=...).
+    metrics : list[MetricSpec] | callable, optional
+        Fixed metric slate used for every combination. A STATIC list is
+        mutually exclusive with `suggest_config`.
+
+        Mixed strategies (issue #35, v0.19.0): pass a CALLABLE that
+        returns a fixed slate — honored verbatim — or None to fall
+        through. Since v0.33.0 (issue #51) the callable receives the
+        FULL cascade identity: group keys AND every sub-target column
+        (e.g. sales_motion, fiscal_quarter), evaluated per target
+        row, with values passed VERBATIM (never case-normalized —
+        issue #52). Per-sub-target routing is therefore just the
+        mapping pattern below (issue #53). With `suggest_config` present, None means "use the
+        suggested weights for this combination" (global or per_group
+        per `weights_mode`); without it, None means the legacy
+        '_Attainment' path, matching cascade_quota(metrics=None)::
+
+            ONPREM_ONLY = [MetricSpec('onprem_seats', direction='proportional',
+                                  weight=1.0)]
+            cascade_many(...,
+                metrics=lambda g: (ONPREM_ONLY
+                                   if g['sales_motion'] == 'Migration'
+                                   else None),
+                suggest_config=dict(...), weights_mode='per_group')
+
+        Errors raised by the callable follow `on_error` (skip +
+        dropped-targets frame, or raise).
+    gate_metrics : list[MetricSpec] | callable, optional
+        Gate metrics, passed straight to cascade_quota. All
+        gate_fallback semantics (v0.5.0) apply; override the fallback
+        via **cascade_kwargs (e.g. gate_fallback="strand_at_root").
+
+        Conditional gating (issue #14, v0.15.0): pass a CALLABLE that
+        returns the gate list (or None for "no gates"). Since v0.33.0
+        (issue #51) it receives the FULL cascade identity (group keys +
+        sub-target columns, verbatim) and is evaluated per target
+        row — gates only where the policy says so::
+
+            gate_metrics=lambda g: (
+                [MetricSpec('onprem_seats', columns=['onprem_seats'])]
+                if g['sales_motion'] == 'Migration' else None)
+
+        A mapping-style policy is the same thing via dict.get::
+
+            BY_TYPE = {'Migration': [MetricSpec('onprem_seats',
+                                                columns=['onprem_seats'])]}
+            gate_metrics=lambda g: BY_TYPE.get(g['sales_motion'])
+
+        If the callable raises for a combination, that combination is
+        handled per `on_error` (skip + dropped-targets frame, or raise).
+
+        Family/edition entitlement bridges (issue #27, e.g. a Cloud
+        product gating on its OnPrem counterpart's seats) are a RECIPE,
+        not an API: compute the bridged column in pandas (consumer-
+        owned edition map; sum-vs-max is your catalog decision) and
+        gate on it here. See README "Recipes"; pinned by
+        tests/test_family_bridge_recipe.py.
+    hedge_multiplier : float | dict | HedgeByDepth
+        Passed to cascade_quota. A HedgeByDepth spec (issue #13) is
+        resolved against EACH combination's freshly built hierarchy —
+        the only way to express a per-level hedge here, since node ids
+        are never visible to the caller. E.g.
+        HedgeByDepth(from_leaves={1: 1.10, 2: 1.05}). The un-hedged
+        base layer is always included in the output (base_quota
+        column).
+    suggest_config : dict, optional
+        Enables data-driven weights via MetricSpec.suggest_weights.
+        Shape: {"target_column": str, "candidate_metrics": [...],
+                ...any other suggest_weights kwargs}.
+        Mutually exclusive with `metrics`.
+
+        Direction-mismatch warnings in per_group mode (issue #19,
+        v0.27.0): unless you explicitly set
+        warn_on_direction_mismatch here, per-combination warnings are
+        summarized into ONE batch-level warning ("metric X in N/M
+        combinations"), with per-combo detail in
+        attrs['combo_report']. Explicit True keeps per-group warnings;
+        explicit False silences everything — the report column is
+        populated either way.
+    weights_mode : str
+        "global" (default) — suggest once on the FULL hierarchy_df and
+        reuse for every combination. "per_group" — re-suggest on each
+        combination's slice (weights adapt to the segment; slower).
+        Ignored when `metrics` is given.
+    level_names : list[str], optional
+        Human-readable names per depth (see quotas_to_dataframe).
+        Defaults to `taxonomy`.
+    brand_new_col : str, optional
+        Passed to from_dataframe for each slice; combine with
+        new_ic_attr='_is_brand_new' in **cascade_kwargs.
+    metadata_cols : list[str], optional
+        Columns carried through to the LEAF rows of quotas_long_df
+        (issue #7) — and despite the name, that includes METRIC columns
+        (issue #16): list `employee_count` here and every leaf row
+        carries its value, so pipeline-coverage / capacity analysis
+        needs no re-join against the source frame. Carried columns are
+        excluded from AUTO metric ingestion, but explicit MetricSpecs
+        still resolve them (they remain node attributes) — so a column
+        can drive the cascade AND ride along in the output; cascade
+        numbers are identical either way (pinned by test). Non-leaf
+        rows show NaN: these are leaf-grain values.
+
+        Key identities (the #16 footgun): a HIERARCHY LEAF is
+        identified by the deepest taxonomy column (plus any group_keys
+        that exist in hierarchy_df); a CASCADE ROW is identified by
+        group_keys + sub-target columns (e.g. fiscal_quarter). Columns
+        that live only in target_df (a sales type not present in
+        hierarchy_df) are NOT valid join keys for leaf-grain data.
+    attach_metrics : bool | list[str]
+        Explainability rollups (issue #49). True — every numeric
+        metadata_cols column gets a ``<col>_subtree`` companion holding
+        each node's subtree aggregate (sum over descendant leaves) for
+        its cascade; or pass an explicit list of carried columns. Thin
+        wrapper over rollup_metrics() (issue #17). The carried columns
+        themselves stay leaf-grain (NaN on managers).
+    on_error : str
+        "skip" (default) — a failing combination emits a warning and is
+        excluded from the outputs; a summary warning lists all failures
+        at the end. "raise" — re-raise the first failure immediately.
+    return_dropped : bool
+        When True, a THIRD frame is returned containing every target_df
+        row that was dropped (its combination failed / had no hierarchy
+        branch), with all original columns plus a `reason` column —
+        so dropped money is data, not log noise (issue #26). The same
+        rows are ALWAYS attached as
+        quotas_long.attrs['dropped_targets'] (as a list of record
+        dicts — reconstruct with pd.DataFrame(...)), regardless of
+        this flag. Feed the frame to route_targets() to place the
+        money on chosen recipients (issues #25/#32).
+
+        The output also carries .attrs['cascade_row_keys'] (v0.21.0,
+        issue #40): the exact columns identifying one cascade
+        (group_keys + sub-target columns). apply_pins reads it when
+        row_keys= is omitted, so pins Just Work on this frame even
+        when metadata_cols add per-node columns.
+
+        And .attrs['combo_report'] (v0.27.0, issue #20): one record per
+        group-key combination — skipped + reason, targets_matched,
+        rows_produced, n_gated_nodes, gate_relaxed, unallocated_total,
+        weights_source ('fixed' | 'policy' | 'suggested_global' |
+        'suggested_per_group' | 'default_attainment'),
+        direction_mismatches (issue #19) and degenerate_fallback.
+        Reconstruct with pd.DataFrame(q.attrs['combo_report']) — the
+        batch run, auditable at a glance.
+    on_collision : str
+        Passed to from_dataframe (v0.6.0 duplicate-level policy).
+    verbose : bool
+        Passed to cascade_quota (default False here — batch runs would
+        otherwise print one weights table per combination).
+    **cascade_kwargs
+        Any other cascade_quota argument (new_ic_attr, new_ic_rule,
+        new_ic_overrides, gate_fallback, ...).
+
+    Returns
+    -------
+    (quotas_long_df, weights_long_df)
+        quotas_long_df — one row per (cascade, node): group_keys +
+            sub-target columns + node_id, parent, depth, level, is_leaf,
+            cascaded_quota, base_quota (un-hedged), hedge_buffer, and
+            is_gated / gate_relaxed / is_unallocated when applicable.
+        weights_long_df — one row per (combination, metric): group_keys
+            + the normalized-weights table actually used. Empty when
+            cascading via the legacy path (no metrics at all).
+
+    v0.47.0 additions (all keyword-only)
+    ------------------------------------
+    sign_policy : "error" | "signed" | "nonnegative"   (BFR-01)
+        "error" (default) raises NegativeTargetError listing the
+        negative rows. "signed" cascades them with their sign preserved
+        (children take the parent's sign; the brand-new carve-out is
+        off for negative targets, so zero-weight leaves get exactly 0).
+        "nonnegative" drops negative rows into the dropped-targets
+        frame with reason="negative_target" — never a silent zero.
+    unit, rounding, tie_break                          (BFR-02)
+        Money is held in whole units (``unit=0.01`` -> cents) and each
+        sibling set is split by the largest-remainder method against
+        its parent's already-rounded units, so parent == sum(children)
+        holds in integer units at every depth and the root equals the
+        target. ``tie_break`` ("stable" = hierarchy order, "by_key" =
+        node id, "largest_value") makes re-runs byte-identical.
+        ``rounding="independent"`` or ``unit=None`` restores the
+        pre-0.47 per-row round(x, 2); ``rounding="none"`` returns
+        un-rounded floats.
+    floor_col, floors, on_floor_exceeds_target         (BFR-08)
+        Committed reserves: each leaf gets at least its floor and only
+        the remainder is split by strength. ``floor_col`` names the
+        amount column — in ``hierarchy_df`` (leaf grain), or in a
+        separate ``floors`` frame keyed by the leaf taxonomy column
+        plus any cascade-identifying columns. A floor that matches no
+        leaf / no cascade raises FloorError (never silently lost). A
+        cascade whose floors exceed its target follows
+        ``on_floor_exceeds_target``: "error" | "scale" (floors scaled
+        pro rata to the target) | "report" (cascade without floors and
+        list it). ``attrs['floor_report']`` records every cascade.
+    identities, shared_weights_across                  (BFR-11)
+        See :class:`Identity`. ``shared_weights_across=["component"]``
+        guarantees one share vector across the values of those columns
+        (they never slice the hierarchy); gaps and derived totals are
+        reported in ``attrs['identity_report']``.
+    weight_fallback, fallback_scope, return_provenance (BFR-12)
+        An explicit fallback ladder tried when the primary metric has
+        no signal: a MetricSpec (alternative metric), a list of
+        group-key NAMES (the same metric aggregated at that coarser
+        grain) or "equal". ``fallback_scope="cascade"`` picks one tier
+        for a whole cascade, "siblings" per sibling set. Output gains
+        ``weight_tier`` / ``weight_source`` / ``weight_value``.
+    reference, keep_unaffected                         (BFR-15)
+        Previously published frame: wherever a published cent is still
+        a valid rounding of the new allocation it is reused, so
+        unrelated leaves do not churn. ``attrs['reference_report']``
+        lists every changed node with its cause.
+    pool_map, pool_col, exclusive_pools, excluded, pending  (BFR-19)
+        Declarative routing. ``pool_map={col: {source: pool}}`` remaps
+        target values (original kept in ``<col>__source``); a value
+        mapped to None is a PENDING rule — blocked and reported
+        (``attrs['blocked_targets']``) or raised (pending="error"). A
+        callable returns the pool id written to ``pool_col``.
+        ``exclusive_pools`` leaves belong to that pool only;
+        ``excluded={col: [values]}`` pins matching leaves at 0.
+        ``attrs['routing_summary']`` proves
+        input == allocated + blocked + dropped, in units.
+    allocate_at, rollup_levels                         (BFR-21)
+        "leaf" allocates once across all leaves of a pool and derives
+        every ancestor as an exact sum.
+    metrics_by_group                                   (BFR-23)
+        ``{(key values...): [MetricSpec, ...]}`` keyed on
+        ``metrics_by_group_keys`` (default ``group_keys``); None or "*"
+        is a wildcard. Unmatched groups use ``metrics``. Output rows
+        carry ``share_of_parent`` / ``share_of_pool`` from the actual
+        normalised weights (share_of_pool x target == the un-rounded
+        amount) and ``allocation_reason`` (BFR-03).
+    """
+    if isinstance(group_keys, str):
+        group_keys = [group_keys]
+    if not group_keys and not callable(pool_map):
+        # (a callable pool_map supplies the grouping column itself)
+        top = taxonomy[0] if taxonomy else "company"
+        raise ValueError(
+            "cascade_many: group_keys is empty. It must name at least one "
+            "column present in BOTH hierarchy_df and target_df; each "
+            "distinct combination is one cascade. For a single tree with "
+            f"no segments, use the top taxonomy column — group_keys=['{top}'] "
+            f"— and put the same '{top}' value on each target row.")
+    if on_floor_exceeds_target not in ("error", "scale", "report"):
+        raise ValueError("on_floor_exceeds_target must be 'error', 'scale' "
+                         f"or 'report', got '{on_floor_exceeds_target}'.")
+    if pending not in ("block_and_report", "error"):
+        raise ValueError("pending must be 'block_and_report' or 'error', "
+                         f"got '{pending}'.")
+    group_keys = list(group_keys)
+    tdf = target_df.copy()
+    hdf = hierarchy_df
+    u = unit if unit is not None else 0.01
+    shared = tuple(shared_weights_across or ())
+    identities = list(identities or [])
+    identity_report: List[Dict[str, Any]] = []
+    missing_keys = [k for k in group_keys if k not in tdf.columns
+                    and not (callable(pool_map) and k == pool_col)]
+    if missing_keys:
+        raise ValueError(f"group_keys {missing_keys} not found in target_df "
+                         f"columns: {list(tdf.columns)}")
+    if target_col not in tdf.columns:
+        raise ValueError(f"target_col '{target_col}' not found in target_df.")
+
+    # ---- identities: source bridge gaps (BFR-11) -----------------------
+    for idn in identities:
+        mc = idn.measure_col
+        if mc not in tdf.columns:
+            raise ValueError(f"Identity.measure_col '{mc}' not in target_df.")
+        if idn.mode != "derive_total":
+            continue
+        other = [c for c in tdf.columns if c not in (mc, target_col)]
+        tot_rows = tdf[tdf[mc] == idn.total]
+        comp = tdf[tdf[mc].isin(idn.components)]
+        gaps = []
+        for _, tr in tot_rows.iterrows():
+            sel = comp
+            for c in other:
+                sel = sel[sel[c] == tr[c]]
+            src = _cents.to_units(tr[target_col], u)
+            got = int(sum(_cents.to_units(v, u) for v in sel[target_col]))
+            gap = src - got
+            identity_report.append({
+                **{c: tr[c] for c in other}, "identity": idn.total,
+                "node_id": None, "kind": "source",
+                "expected": _cents.from_units(src, u),
+                "actual": _cents.from_units(got, u),
+                "gap": _cents.from_units(gap, u),
+                "status": "ok" if gap == 0 else "bridge_gap"})
+            if gap != 0:
+                g_row = tr.copy()
+                g_row[mc] = idn.gap_name
+                g_row[target_col] = _cents.from_units(gap, u)
+                gaps.append(g_row)
+        tdf = tdf[tdf[mc] != idn.total]
+        if gaps:
+            tdf = pd.concat([tdf, pd.DataFrame(gaps)], ignore_index=True)
+            warnings.warn(
+                f"Identity '{idn.total}': {len(gaps)} source cell(s) do not "
+                f"bridge (total != sum of components). The gap is cascaded "
+                f"as '{idn.gap_name}' and listed in "
+                f"attrs['identity_report'].", IdentityBreakWarning,
+                stacklevel=2)
+    input_units = int(sum(_cents.to_units(v, u) for v in tdf[target_col]))
+
+    # ---- pools (BFR-19) -------------------------------------------------
+    blocked = pd.DataFrame(columns=list(tdf.columns) + ["reason"])
+    if pool_map is not None:
+        pend = pd.Series(False, index=tdf.index)
+        if callable(pool_map):
+            vals = [pool_map(dict(r)) for r in tdf.to_dict("records")]
+            tdf[pool_col] = vals
+            pend = tdf[pool_col].isna()
+            if pool_col not in hdf.columns:
+                raise ValueError(
+                    f"A callable pool_map writes '{pool_col}' on the "
+                    f"targets; hierarchy_df needs the same column to "
+                    f"say which leaves belong to each pool.")
+            if pool_col not in group_keys:
+                group_keys.append(pool_col)
+        else:
+            for col, mp in pool_map.items():
+                if col not in tdf.columns:
+                    raise ValueError(f"pool_map column '{col}' is not in "
+                                     f"target_df.")
+                src = tdf[col]
+                mapped = src.map(lambda v, mp=mp: mp[v] if v in mp else v)
+                pend |= src.map(lambda v, mp=mp: v in mp and mp[v] is None)
+                if bool((mapped.astype(object) != src.astype(object)).any()):
+                    tdf[f"{col}__source"] = src
+                tdf[col] = mapped
+        if bool(pend.any()):
+            if pending == "error":
+                raise ValueError(
+                    f"pool_map: {int(pend.sum())} target row(s) hit a "
+                    f"PENDING rule: "
+                    f"{tdf[pend].head(5).to_dict('records')}")
+            blocked = tdf[pend].assign(reason="pending_rule")
+            warnings.warn(
+                f"cascade_many: {int(pend.sum())} target row(s) totalling "
+                f"{float(tdf.loc[pend, target_col].sum()):,.2f} are BLOCKED "
+                f"by a pending pool rule (attrs['blocked_targets']).",
+                BFRWarning, stacklevel=2)
+            tdf = tdf[~pend]
+    if exclusive_pools:
+        fk = [k for k in group_keys if k in hdf.columns]
+        pk = pool_col if pool_col in hdf.columns else (
+            fk[0] if len(fk) == 1 else None)
+        if pk is None:
+            raise ValueError(
+                "exclusive_pools needs to know which column names the "
+                f"pool: put '{pool_col}' on hierarchy_df (or use exactly "
+                f"one hierarchy group key).")
+        leafc = taxonomy[-1]
+        in_ex = hdf[pk].isin(list(exclusive_pools))
+        ex_leaves = set(hdf.loc[in_ex, leafc])
+        hdf = hdf[~(hdf[leafc].isin(ex_leaves) & ~in_ex)]
+
+    # ---- per-group metric maps (BFR-23) ---------------------------------
+    if metrics_by_group is not None:
+        if callable(metrics):
+            raise ValueError("Pass metrics_by_group OR a callable metrics= "
+                             "policy, not both.")
+        static = metrics
+        mkeys = list(metrics_by_group_keys or group_keys)
+        table = []
+        for key, slate in metrics_by_group.items():
+            kt = key if isinstance(key, tuple) else (key,)
+            if len(kt) != len(mkeys):
+                raise ValueError(
+                    f"metrics_by_group key {key!r} has {len(kt)} value(s) "
+                    f"but metrics_by_group_keys is {mkeys}.")
+            table.append((kt, list(slate)))
+
+        def _by_group(g, _t=table, _k=mkeys, _s=static):
+            for kt, slate in _t:
+                if all(v is None or (isinstance(v, str) and v == "*")
+                       or g.get(c) == v for c, v in zip(_k, kt)):
+                    return slate
+            return _s
+        metrics = _by_group
+
+    # ---- shared weights (BFR-11) ----------------------------------------
+    for k in shared:
+        if k not in tdf.columns:
+            raise ValueError(f"shared_weights_across column '{k}' is not in "
+                             f"target_df.")
+    sh_in_h = [k for k in shared if k in hdf.columns]
+    if sh_in_h:
+        gb = list(taxonomy) + [k for k in group_keys
+                               if k in hdf.columns and k not in shared]
+        num = [c for c in hdf.columns if c not in gb and c not in sh_in_h
+               and pd.api.types.is_numeric_dtype(hdf[c])]
+        oth = [c for c in hdf.columns if c not in gb and c not in sh_in_h
+               and c not in num]
+        hdf = (hdf.groupby(gb, sort=False, dropna=False)
+               .agg({**{c: "sum" for c in num},
+                     **{c: "first" for c in oth}}).reset_index())
+
+    # ---- floors: reserve first (BFR-08) ---------------------------------
+    floor_plan: Dict[tuple, Dict[str, Any]] = {}
+    floor_report: List[Dict[str, Any]] = []
+    id_cols_pre = [c for c in tdf.columns if c != target_col]
+    if floor_col is not None:
+        hm = hedge_multiplier
+        if not (isinstance(hm, (int, float)) and float(hm) == 1.0):
+            raise ValueError(
+                "Floors are placed on the base layer: use "
+                "hedge_multiplier=1.0 and add overassignment afterwards "
+                "with apply_uplift().")
+        leafc = taxonomy[-1]
+        hk = [k for k in group_keys if k in hdf.columns and k not in shared]
+        if floors is None:
+            if floor_col not in hdf.columns:
+                raise ValueError(f"floor_col '{floor_col}' is not in "
+                                 f"hierarchy_df (or pass floors=<frame>).")
+            fdf = hdf[hk + [leafc, floor_col]].copy()
+            hdf = hdf.drop(columns=[floor_col])
+        else:
+            fdf = floors.copy()
+            if floor_col not in fdf.columns or leafc not in fdf.columns:
+                raise ValueError(
+                    f"floors needs columns '{leafc}' and '{floor_col}'.")
+        fdf = fdf[pd.to_numeric(fdf[floor_col], errors="coerce")
+                  .fillna(0) != 0].copy()
+        fdf["_used"] = False
+        known = set(hdf[leafc].astype(str))
+        bad = fdf[~fdf[leafc].astype(str).isin(known)]
+        if len(bad):
+            raise FloorError(
+                f"{len(bad)} floor row(s) totalling "
+                f"{float(bad[floor_col].sum()):,.2f} reference leaves that "
+                f"do not exist in hierarchy_df: "
+                f"{bad.drop(columns=['_used']).head(5).to_dict('records')}",
+                rows=bad.drop(columns=["_used"]).to_dict("records"))
+        jcols = [c for c in fdf.columns
+                 if c in id_cols_pre and c not in (leafc,)]
+        for ix, tr in tdf.iterrows():
+            f = fdf
+            for c in jcols:
+                f = f[f[c] == tr[c]]
+            sl = hdf
+            for k in hk:
+                if k in tdf.columns:
+                    sl = sl[sl[k] == tr[k]]
+            f = f[f[leafc].isin(set(sl[leafc]))]
+            if not len(f):
+                continue
+            fdf.loc[f.index, "_used"] = True
+            per_leaf: Dict[str, int] = {}
+            for lf, amt in zip(f[leafc], f[floor_col]):
+                per_leaf[str(lf)] = per_leaf.get(str(lf), 0) + \
+                    _cents.to_units(amt, u)
+            tgt_u = _cents.to_units(tr[target_col], u)
+            tot_f = sum(per_leaf.values())
+            rec = {**{c: tr[c] for c in id_cols_pre},
+                   "target": _cents.from_units(tgt_u, u),
+                   "floors": _cents.from_units(tot_f, u),
+                   "n_floors": len(per_leaf), "status": "applied",
+                   "floor_shortfall": 0.0}
+            if tot_f > tgt_u or tgt_u < 0:
+                if on_floor_exceeds_target == "error":
+                    raise FloorError(
+                        f"Floors ({_cents.from_units(tot_f, u):,.2f}) exceed "
+                        f"the target ({_cents.from_units(tgt_u, u):,.2f}) "
+                        f"for cascade {rec}. Use "
+                        f"on_floor_exceeds_target='scale' or 'report'.",
+                        rows=[rec])
+                if on_floor_exceeds_target == "report":
+                    rec["status"] = "floors_skipped_exceed_target"
+                    rec["floor_shortfall"] = _cents.from_units(tot_f, u)
+                    floor_report.append(rec)
+                    continue
+                ks = list(per_leaf)
+                sc = _cents.allocate_units(
+                    [per_leaf[k_] for k_ in ks], max(tgt_u, 0), keys=ks,
+                    tie_break=tie_break)
+                rec["status"] = "floors_scaled"
+                rec["floor_shortfall"] = _cents.from_units(
+                    tot_f - int(sc.sum()), u)
+                per_leaf = dict(zip(ks, (int(x) for x in sc)))
+                tot_f = int(sc.sum())
+            floor_report.append(rec)
+            key = tuple(tr[c] for c in id_cols_pre)
+            floor_plan[key] = {"orig": _cents.from_units(tgt_u, u),
+                               "floors": per_leaf}
+            tdf.at[ix, target_col] = _cents.from_units(tgt_u - tot_f, u)
+        lost = fdf[~fdf["_used"]]
+        if len(lost):
+            raise FloorError(
+                f"{len(lost)} floor row(s) totalling "
+                f"{float(lost[floor_col].sum()):,.2f} match no cascade "
+                f"(no target row for their keys): "
+                f"{lost.drop(columns=['_used']).head(5).to_dict('records')}",
+                rows=lost.drop(columns=["_used"]).to_dict("records"))
+
+    out = _cascade_many_core(
+        hdf, tdf, group_keys, target_col, taxonomy,
+        metrics=metrics, gate_metrics=gate_metrics,
+        hedge_multiplier=hedge_multiplier, suggest_config=suggest_config,
+        weights_mode=weights_mode, level_names=level_names,
+        brand_new_col=brand_new_col, metadata_cols=metadata_cols,
+        on_error=on_error, on_collision=on_collision, verbose=verbose,
+        return_dropped=True, attach_metrics=attach_metrics,
+        sign_policy=sign_policy, unit=unit, rounding=rounding,
+        tie_break=tie_break, reference=reference,
+        keep_unaffected=keep_unaffected, allocate_at=allocate_at,
+        rollup_levels=rollup_levels, weight_fallback=weight_fallback,
+        fallback_scope=fallback_scope, return_provenance=return_provenance,
+        _shared_keys=shared, _excluded=excluded, **cascade_kwargs)
+    q, w, dropped = out
+    stamped = dict(q.attrs)
+    keys = list(stamped.get("cascade_row_keys", []))
+    nd = _cents.decimals(u)
+
+    # ---- floors: add the reserves back ----------------------------------
+    if floor_plan and len(q):
+        if "floor_amount" not in q.columns:
+            q["floor_amount"] = 0.0
+        idc = [c for c in id_cols_pre if c in q.columns]
+        leaf_id = "original_id" if "original_id" in q.columns else "node_id"
+        for _pos in _cents.group_positions(q, idc):
+            sub = q.iloc[_pos]
+            idx = sub.index
+            kv = tuple(sub.iloc[0][c] for c in idc)
+            plan = floor_plan.get(tuple(kv))
+            if plan is None:
+                continue
+            add: Dict[Any, int] = {}
+            pos = dict(zip(sub["node_id"], sub.index))
+            par = dict(zip(sub["node_id"], sub["parent"]))
+            by_leaf = dict(zip(sub[leaf_id].astype(str), sub["node_id"]))
+            for lf, fu in plan["floors"].items():
+                n = by_leaf.get(lf)
+                if n is None:
+                    raise FloorError(
+                        f"floor for leaf '{lf}' could not be placed in "
+                        f"cascade {dict(zip(idc, kv))}.")
+                q.at[pos[n], "floor_amount"] = _cents.from_units(fu, u)
+                while n is not None and n in pos:
+                    add[n] = add.get(n, 0) + fu
+                    n = par.get(n)
+                    if n is not None and isinstance(n, float) and n != n:
+                        n = None
+            for n, fu in add.items():
+                for col in ("base_quota", "cascaded_quota"):
+                    q.at[pos[n], col] = round(
+                        float(q.at[pos[n], col]) + fu * u, nd)
+            q.loc[idx, target_col] = plan["orig"]
+            tg = plan["orig"]
+            if tg:
+                q.loc[idx, "share_of_pool"] = q.loc[idx, "base_quota"] / tg
+        for kv, plan in floor_plan.items():
+            if len(dropped):
+                m = pd.Series(True, index=dropped.index)
+                for c, v in zip(id_cols_pre, kv):
+                    if c in dropped.columns:
+                        m &= dropped[c] == v
+                dropped.loc[m, target_col] = plan["orig"]
+
+    # ---- identities: derive / check / constrain (BFR-11) ----------------
+    for idn in identities:
+        if not len(q):
+            break
+        mc = idn.measure_col
+        cell = [k for k in keys if k != mc]
+        gcols = cell + ["node_id"]
+        vcols = [c for c in ("cascaded_quota", "base_quota") if c in q.columns]
+        names = idn.components + [idn.gap_name]
+        parts = q[q[mc].isin(names)]
+        if not len(parts):
+            continue
+
+        def _usum(s_):
+            return _cents.from_units(
+                int(sum(_cents.to_units(v, u) for v in s_)), u)
+        agg = parts.groupby(gcols, sort=False, dropna=False)[
+            vcols + [target_col]].agg(_usum).reset_index()
+        if idn.mode == "derive_total":
+            first = parts.drop_duplicates(gcols).drop(
+                columns=vcols + [target_col])
+            tot = first.merge(agg, on=gcols, how="left")
+            tot[mc] = idn.total
+            if "hedge_buffer" in tot.columns:
+                tot["hedge_buffer"] = (tot["cascaded_quota"]
+                                       - tot["base_quota"]).round(nd)
+            if "allocation_reason" in tot.columns:
+                tot["allocation_reason"] = "identity"
+            for c in ("share_of_pool", "share_of_parent", "weight_tier",
+                      "weight_source", "weight_value", "floor_amount"):
+                if c in tot.columns:
+                    tot[c] = np.nan if c != "weight_source" else None
+            q = pd.concat([q, tot[q.columns]], ignore_index=True)
+            continue
+        tot = q[q[mc] == idn.total]
+        if not len(tot):
+            continue
+        cmp_ = tot[gcols + vcols].merge(agg[gcols + vcols], on=gcols,
+                                        how="left", suffixes=("", "_sum"))
+        vc = "base_quota" if "base_quota" in vcols else vcols[0]
+        cmp_["gap"] = (cmp_[vc] - cmp_[vc + "_sum"].fillna(0.0)).round(nd)
+        bad = cmp_[cmp_["gap"].abs() > idn.tolerance + 1e-9]
+        for r in bad.to_dict("records"):
+            identity_report.append({
+                **{c: r[c] for c in cell}, "identity": idn.total,
+                "node_id": r["node_id"], "kind": "node",
+                "expected": r[vc], "actual": r[vc + "_sum"],
+                "gap": r["gap"],
+                "status": ("gap" if idn.mode == "check"
+                           else "pushed_to_residual")})
+        if idn.mode == "check":
+            if len(bad):
+                warnings.warn(
+                    f"Identity '{idn.total}': {len(bad)} node(s) do not "
+                    f"equal the sum of their components (see "
+                    f"attrs['identity_report']).", IdentityBreakWarning,
+                    stacklevel=2)
+            continue
+        res = idn.residual_to or idn.components[0]
+        lut = {tuple(r[c] for c in gcols): r["gap"]
+               for r in cmp_.to_dict("records") if r["gap"] != 0}
+        if lut:
+            rm = q[mc] == res
+            for ix in q.index[rm]:
+                gkey = tuple(q.at[ix, c] for c in gcols)
+                gp = lut.get(gkey)
+                if gp:
+                    for col in vcols:
+                        q.at[ix, col] = round(float(q.at[ix, col]) + gp, nd)
+
+    q.attrs.update(stamped)
+    q.attrs["identity_report"] = _cents.Records(identity_report)
+    q.attrs["floor_report"] = _cents.Records(floor_report)
+    q.attrs["blocked_targets"] = _cents.Records(
+        blocked.to_dict("records"))
+    q.attrs["excluded"] = {k: list(v) for k, v in (excluded or {}).items()}
+    q.attrs["dropped_targets"] = dropped.to_dict("records")
+    alloc_units = 0
+    if len(q):
+        roots = q[q["parent"].isna()]
+        for idn in identities:
+            if idn.mode == "derive_total":
+                roots = roots[roots[idn.measure_col] != idn.total]
+        alloc_units = int(sum(_cents.to_units(v, u)
+                              for v in roots[target_col]))
+    blk_units = int(sum(_cents.to_units(v, u) for v in blocked[target_col])) \
+        if len(blocked) else 0
+    drp_units = int(sum(_cents.to_units(v, u) for v in dropped[target_col])) \
+        if len(dropped) else 0
+    q.attrs["routing_summary"] = {
+        "input": _cents.from_units(input_units, u),
+        "allocated": _cents.from_units(alloc_units, u),
+        "blocked": _cents.from_units(blk_units, u),
+        "dropped": _cents.from_units(drp_units, u),
+        "balanced": input_units == alloc_units + blk_units + drp_units}
+    if return_dropped:
+        return q, w, dropped
+    return q, w
+
+
+
+def _hedge_map(hedge_multiplier, graph) -> Dict[str, float]:
+    if isinstance(hedge_multiplier, HedgeByDepth):
+        return {k: float(v) for k, v in
+                hedge_multiplier.resolve(graph).items()}
+    if isinstance(hedge_multiplier, dict):
+        return {k: float(v) for k, v in hedge_multiplier.items()}
+    h = float(hedge_multiplier)
+    return {n: h for n in graph.nodes if graph.out_degree(n) > 0}
+
+
+def _finalize_layers(qdf, cascader, quotas, root, target, hedge_multiplier,
+                     unit, rounding, tie_break, overrides, reference,
+                     leaf_flat) -> None:
+    """Replace the independently rounded layers of one cascade frame
+    with exact-unit values (BFR-02) and attach the un-rounded shares
+    (BFR-23). Mutates ``qdf`` in place."""
+    g = cascader.graph
+    base_raw = {n: float(cascader.base_quotas.get(n, 0.0)) for n in quotas}
+    hedged_raw = {n: float(v) for n, v in quotas.items()}
+    par = {}
+    for n in quotas:
+        ps = list(g.predecessors(n))
+        par[n] = ps[0] if ps and ps[0] in quotas else None
+    tgt = float(target)
+    qdf["share_of_pool"] = [
+        (base_raw[n] / tgt) if tgt != 0 else float("nan")
+        for n in qdf["node_id"]]
+    qdf["share_of_parent"] = [
+        1.0 if par[n] is None else (
+            base_raw[n] / base_raw[par[n]] if base_raw[par[n]] != 0
+            else float("nan")) for n in qdf["node_id"]]
+    qdf["_raw_base"] = [base_raw[n] for n in qdf["node_id"]]
+    if rounding == "none":
+        qdf["cascaded_quota"] = [hedged_raw[n] for n in qdf["node_id"]]
+        qdf["base_quota"] = [base_raw[n] for n in qdf["node_id"]]
+        qdf["hedge_buffer"] = qdf["cascaded_quota"] - qdf["base_quota"]
+        return
+    if unit is None or rounding == "independent":
+        return
+    order = [n for n in nx.topological_sort(g) if n in quotas]
+    fixed = {k for k in overrides if k in quotas}
+    ref_b = ref_c = None
+    if reference:
+        ref_b = {n: reference[n][0] for n in quotas if n in reference}
+        ref_c = {n: reference[n][1] for n in quotas if n in reference}
+    root_u = {root: _cents.to_units(tgt, unit)}
+    if leaf_flat:
+        leaves = [n for n in order if g.out_degree(n) == 0]
+        raw = np.array([base_raw[n] for n in leaves]) / unit
+        ref = ([None if ref_b is None or n not in ref_b
+                else _cents.to_units(ref_b[n], unit) for n in leaves]
+               if ref_b else None)
+        al = _cents.allocate_units(
+            raw, root_u[root], keys=leaves, tie_break=tie_break,
+            reference=ref, fixed=[n in fixed for n in leaves])
+        b_units = dict(zip(leaves, (int(a) for a in al)))
+        for n in reversed(order):
+            if g.out_degree(n) > 0:
+                b_units[n] = sum(b_units.get(c, 0)
+                                 for c in g.successors(n) if c in quotas)
+    else:
+        b_units = _cents.round_tree(order, par, base_raw, unit=unit,
+                                    tie_break=tie_break, fixed=fixed,
+                                    reference=ref_b, root_units=root_u)
+    same = all(abs(hedged_raw[n] - base_raw[n]) < 1e-12 for n in quotas)
+    if same:
+        c_units = b_units
+    else:
+        hm = _hedge_map(hedge_multiplier, g)
+        c_units = _cents.round_tree(order, par, hedged_raw, unit=unit,
+                                    tie_break=tie_break, hedge_at=hm,
+                                    fixed=fixed, reference=ref_c,
+                                    root_units=root_u)
+    qdf["base_quota"] = [_cents.from_units(b_units[n], unit)
+                         for n in qdf["node_id"]]
+    qdf["cascaded_quota"] = [_cents.from_units(c_units[n], unit)
+                             for n in qdf["node_id"]]
+    nd = _cents.decimals(unit)
+    qdf["hedge_buffer"] = (qdf["cascaded_quota"]
+                           - qdf["base_quota"]).round(nd)
+
+
+def _leaf_allocate(cascader, root, target, metrics, gates, hedge_multiplier,
+                   call_kwargs) -> Dict[str, float]:
+    """allocate_at="leaf" (BFR-21): one flat split across every leaf of
+    the pool, ancestors derived as exact sums. No level-by-level
+    renormalisation, so nothing can drift between depths."""
+    hm = hedge_multiplier
+    if not (isinstance(hm, (int, float)) and float(hm) == 1.0):
+        raise ValueError(
+            "allocate_at='leaf' allocates the base layer once; pass "
+            "hedge_multiplier=1.0 and add overassignment afterwards with "
+            "apply_uplift().")
+    g = cascader.graph
+    order = [n for n in nx.topological_sort(g)
+             if n == root or nx.has_path(g, root, n)]
+    leaves = [n for n in order if g.out_degree(n) == 0]
+    ov = {k: float(v) for k, v in
+          (call_kwargs.get("new_ic_overrides") or {}).items() if k in leaves}
+    cascader.gated_nodes = cascader._compute_gated_set(gates or [])
+    live = [n for n in leaves if n not in cascader.gated_nodes
+            and n not in ov]
+    sign = -1.0 if target < 0 else 1.0
+    if target < 0 and call_kwargs.get("sign_policy") != "signed":
+        raise NegativeTargetError(
+            f"negative target {target:,.2f} needs sign_policy='signed'.",
+            rows=[{"root": root, "target": target}], total=target)
+    reasons: Dict[str, str] = {k: "override" for k in ov}
+    prov: Dict[str, Dict[str, Any]] = {}
+    events: List[Dict[str, Any]] = []
+    shares: Dict[str, float] = {}
+    if not live and leaves and not ov:
+        live = list(leaves)                 # everything gated: relax
+        cascader.gate_relaxed_nodes = set(leaves)
+    else:
+        cascader.gate_relaxed_nodes = set()
+    if live:
+        if metrics:
+            shares = cascader._compute_composite_shares(live, metrics)
+            src, tier = "primary", 0
+        else:
+            caps = {c: cascader._calculate_node_historical_capacity(c)
+                    for c in live}
+            tot = sum(caps.values())
+            shares = ({c: v / tot for c, v in caps.items()}
+                      if tot > 0 else {})
+            src, tier = "primary", 0
+        if not shares:
+            policy = call_kwargs.get("on_zero_metric", "equal")
+            ladder = call_kwargs.get("metric_fallback") or []
+            if policy == "error":
+                raise ValueError(
+                    f"No metric signal among the leaves of '{root}'.")
+            for t_i, ent in enumerate(ladder, start=1):
+                if isinstance(ent, str) and ent == "equal":
+                    break
+                slate = ([ent] if isinstance(ent, MetricSpec) else
+                         list(ent) if isinstance(ent, (list, tuple)) else
+                         [MetricSpec(ent, direction="proportional",
+                                     weight=1.0, columns=[ent])])
+                got = cascader._compute_composite_shares(live, slate)
+                if got:
+                    shares, tier = got, t_i
+                    src = "+".join(m.name for m in slate)
+                    break
+            if not shares:
+                shares = {c: 1.0 / len(live) for c in live}
+                src, tier = "equal", max(len(ladder), 1)
+            events.append({"parent": root, "fallback_used": src,
+                           "tier": tier})
+            for c in live:
+                reasons[c] = ("equal_fallback" if src == "equal"
+                              else "metric_fallback")
+        for c in live:
+            prov[c] = {"weight_tier": tier, "weight_source": src,
+                       "weight_value": shares[c]}
+    pool = abs(target) - sum(abs(v) for v in ov.values())
+    quotas: Dict[str, float] = {}
+    for n in leaves:
+        if n in ov:
+            quotas[n] = ov[n]
+        elif n in shares:
+            quotas[n] = sign * pool * shares[n]
+        else:
+            quotas[n] = 0.0
+    for n in reversed(order):
+        if g.out_degree(n) > 0:
+            quotas[n] = sum(quotas.get(c, 0.0) for c in g.successors(n))
+    quotas = {n: quotas[n] for n in order}
+    quotas[root] = float(target)
+    cascader.base_quotas = dict(quotas)
+    cascader.unallocated = 0.0
+    cascader.unallocated_nodes = {}
+    cascader.overpinned = 0.0
+    cascader.overpinned_nodes = {}
+    cascader.zero_metric_events = events
+    cascader.carveout_nodes = set()
+    cascader.allocation_reasons = reasons
+    cascader.share_provenance = prov
+    cascader.weights_report = (MetricSpec.normalized_weights(metrics)
+                               if metrics else None)
+    cascader.last_target = float(target)
+    cascader.last_quotas = dict(quotas)
+    return quotas
 
 
 def cascade_levels(
@@ -1478,6 +2743,11 @@ def reconcile(
     on_fail: str = "warn",
 ) -> pd.DataFrame:
     """
+    (v0.47.0: rows with a NEGATIVE base are checked like any other; pass
+    ``tolerance=0.0`` for an exact gate, or use ``bfr.verify`` — the
+    zero-tolerance, integer-unit gate covering grain totals, marginals,
+    pins, locks, floors, identities and person targets in one call.)
+
     One-call validator for cascade outputs (issue #46): per-parent
     BASE-layer conservation and, when `hedge` is given, per-node hedge
     identities — the checks everyone hand-writes after a run
@@ -1647,8 +2917,10 @@ def reconcile(
         for idx in idxs:
             node = df.at[idx, "node_id"]
             base = float(df.at[idx, "base_quota"])
-            if base <= 0:
+            if base == 0:
                 continue                      # gated/zero: no ratio
+            # v0.47.0 (BFR-14): NEGATIVE rows are checked too — a signed
+            # plan's hedge identity is as binding as a positive one.
             depth = (int(df.at[idx, "depth"])
                      if "depth" in df.columns else None)
             if isinstance(hedge, HedgeByDepth):

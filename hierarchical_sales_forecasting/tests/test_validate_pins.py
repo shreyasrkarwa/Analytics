@@ -25,6 +25,7 @@ from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, validate_pins,
     reconcile,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -116,7 +117,7 @@ def test_ground_truth_anchor():
         assert bool(v['feasible'].all()) == want
         with warnings.catch_warnings():
             warnings.simplefilter('ignore')
-            e, _ = apply_pins(q, pins, on_overshoot='allow')
+            e, _ = apply_pins_allow(q, pins, on_overshoot='allow')
         assert bool(reconcile(e, hedge=1.1)['ok'].all()) == want
     # pure report: input untouched
     q2, _ = _quotas()

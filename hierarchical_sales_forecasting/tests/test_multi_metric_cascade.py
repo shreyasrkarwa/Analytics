@@ -238,7 +238,14 @@ def test_brand_new_rule_default_when_no_explicit():
     cascader = QuotaCascader(h)
     metrics = [MetricSpec('NetNewACV', direction='proportional',
                           weight=1.0, lookback=4)]
-    quotas = cascader.cascade_quota('Corp', 300.0, metrics=metrics)
+    # v0.47.0 (BFR-03): the carve-out is opt-in. The default gives the
+    # zero-metric IC exactly 0; the pre-0.47 result needs the rule named.
+    default = cascader.cascade_quota('Corp', 300.0, metrics=metrics,
+                                     verbose=False)
+    assert default['IC_New'] == 0.0
+    assert abs(default['IC_A'] - 100.0) < 0.01
+    quotas = cascader.cascade_quota('Corp', 300.0, metrics=metrics,
+                                    new_ic_rule='all_metrics_zero')
     # IC_New (all zero) gets equal share of 100; remainder 200 split 1:2
     print(f"  IC_New gets ${quotas['IC_New']:.2f} (expected $100.00)")
     print(f"  IC_A   gets ${quotas['IC_A']:.2f}")

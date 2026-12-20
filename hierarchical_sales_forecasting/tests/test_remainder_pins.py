@@ -17,6 +17,7 @@ import sys
 sys.path.insert(0, '.')
 
 from b2b_revenue_forecasting import cascade_many, MetricSpec, Pin, apply_pins
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -110,7 +111,7 @@ def test_overpinned_children_accounted():
     import warnings as w
     with w.catch_warnings():
         w.simplefilter('ignore')
-        e, rep = apply_pins(q, [Pin('EMEA', 1_500_000.0),
+        e, rep = apply_pins_allow(q, [Pin('EMEA', 1_500_000.0),
                                 Pin('T1', 800_000.0),
                                 Pin('T2', 900_000.0)])
     r = rep.set_index('pin_node')

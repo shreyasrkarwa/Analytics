@@ -14,6 +14,7 @@ import sys
 sys.path.insert(0, '.')
 
 from b2b_revenue_forecasting import cascade_many, MetricSpec, Pin, apply_pins
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -104,7 +105,7 @@ def test_report_in_input_order():
     print(SEPARATOR)
     q = _quotas()
     listed = ['zero', 'rep', 'region', 'team']    # deliberately jumbled
-    _, rep = apply_pins(q, [PINS[k] for k in listed])
+    _, rep = apply_pins_allow(q, [PINS[k] for k in listed])
     got = list(rep['pin_node'])
     expected = [PINS[k].node for k in listed]
     print(f"  report order: {got}")

@@ -6,6 +6,10 @@ import pandas as pd
 from typing import Dict, List, Optional, Union, Any
 
 from b2b_revenue_forecasting.metric_spec import MetricSpec
+from b2b_revenue_forecasting.errors import (
+    NegativeTargetError, NegativeTargetWarning, ZeroMetricAllocationWarning,
+    IdentityBreakWarning,
+)
 from b2b_revenue_forecasting.hierarchy import (
     HierarchyValidationError,
     coerce_metric_value,
@@ -651,10 +655,36 @@ class QuotaCascader:
         override_basis: str = "base",
         verbose: bool = True,
         on_zero_metric: str = "equal",
-        metric_fallback: Optional[List[str]] = None,
+        metric_fallback: Optional[List[Any]] = None,
+        sign_policy: str = "error",
+        new_ic_scope: Optional[str] = None,
+        _signed_mirror: bool = False,
     ) -> Dict[str, float]:
         """
         Distributes the macro_target from the root_node down to all descendants.
+
+        Sign handling (BFR-01, v0.47.0) — ``sign_policy``:
+          "error" (default) — a negative macro_target raises
+              NegativeTargetError; nothing is silently zeroed.
+          "signed" — children take the parent's sign: the cascade of -T
+              is the exact mirror of the cascade of +T (same shares).
+              The brand-new carve-out is disabled for negative targets,
+              so a zero-weight leaf receives exactly 0.
+          "nonnegative" — the pre-0.47 clamp, made explicit: the root
+              keeps the negative amount, every descendant gets 0 and a
+              NegativeTargetWarning fires.
+
+        Zero-metric policy (BFR-03, v0.47.0): with explicit ``metrics=``
+        the brand-new carve-out is OPT-IN — the default rule is now
+        ``new_ic_rule="none"``. When a carve-out is on, ``new_ic_scope``
+        decides what the equal share is measured against: "pool"
+        (default with metrics) — every brand-new leaf gets
+        target / (eligible leaves in the whole pool), wherever it sits,
+        so the result no longer depends on hierarchy shape; "siblings"
+        — the pre-0.47 per-sibling-set share. Per-leaf provenance lands
+        in ``self.allocation_reasons`` (-> the ``allocation_reason``
+        column) and a ZeroMetricAllocationWarning reports the count and
+        amount whenever zero-metric leaves receive money.
 
         Two modes:
 
@@ -844,6 +874,79 @@ class QuotaCascader:
         """
         if new_ic_overrides is None:
             new_ic_overrides = {}
+        if sign_policy not in ("error", "signed", "nonnegative"):
+            raise ValueError(
+                f"sign_policy must be 'error', 'signed' or 'nonnegative', "
+                f"got '{sign_policy}'.")
+        if new_ic_scope not in (None, "siblings", "pool"):
+            raise ValueError(
+                f"new_ic_scope must be 'siblings' or 'pool', "
+                f"got '{new_ic_scope}'.")
+        if float(macro_target) < 0:
+            if sign_policy == "error":
+                raise NegativeTargetError(
+                    f"cascade_quota: macro_target for '{root_node}' is "
+                    f"negative ({float(macro_target):,.2f}). Pass "
+                    f"sign_policy='signed' to cascade it with its sign "
+                    f"preserved (children take the parent's sign), or "
+                    f"'nonnegative' to keep the amount at the root.",
+                    rows=[{"root": root_node,
+                           "target": float(macro_target)}],
+                    total=float(macro_target))
+            if sign_policy == "signed":
+                # Mirror cascade: shares are sign-free, so cascade |T|
+                # and negate. The brand-new carve-out is a positive-plan
+                # construct and is disabled here (BFR-01).
+                pos = self.cascade_quota(
+                    root_node, -float(macro_target),
+                    hedge_multiplier=hedge_multiplier,
+                    new_ic_overrides={k: -float(v) for k, v
+                                      in new_ic_overrides.items()},
+                    metrics=metrics, new_ic_ids=None, new_ic_attr=None,
+                    new_ic_rule=("none" if metrics else None),
+                    gate_metrics=gate_metrics,
+                    gate_fallback=gate_fallback,
+                    override_basis=override_basis, verbose=verbose,
+                    on_zero_metric=on_zero_metric,
+                    metric_fallback=metric_fallback,
+                    sign_policy="signed", new_ic_scope="siblings",
+                    _signed_mirror=True)
+                neg = {k: -v for k, v in pos.items()}
+                self.base_quotas = {k: -v for k, v
+                                    in self.base_quotas.items()}
+                self.unallocated = -self.unallocated
+                self.unallocated_nodes = {
+                    k: -v for k, v in self.unallocated_nodes.items()}
+                self.last_target = float(macro_target)
+                self.last_quotas = dict(neg)
+                return neg
+            # "nonnegative": explicit clamp — never a silent zero.
+            warnings.warn(
+                f"Negative target {float(macro_target):,.2f} at "
+                f"'{root_node}' was NOT cascaded "
+                f"(sign_policy='nonnegative'): the root keeps the "
+                f"amount and every descendant receives 0. Use "
+                f"sign_policy='signed' to cascade it.",
+                NegativeTargetWarning, stacklevel=2)
+            clamp = {root_node: float(macro_target)}
+            for d in nx.descendants(self.graph, root_node):
+                clamp[d] = 0.0
+            self.base_quotas = dict(clamp)
+            self.gated_nodes = set()
+            self.gate_relaxed_nodes = set()
+            self.unallocated = float(macro_target)
+            self.unallocated_nodes = {root_node: float(macro_target)}
+            self.overpinned = 0.0
+            self.overpinned_nodes = {}
+            self.zero_metric_events = []
+            self.carveout_nodes = set()
+            self.allocation_reasons = {}
+            self.share_provenance = {}
+            self.weights_report = (MetricSpec.normalized_weights(metrics)
+                                   if metrics else None)
+            self.last_target = float(macro_target)
+            self.last_quotas = dict(clamp)
+            return clamp
         explicit_new_ic_set = set(new_ic_ids or [])
 
         # ---- Either-or enforcement for brand-new IC detection -----------
@@ -858,7 +961,8 @@ class QuotaCascader:
             )
 
         # Resolve the effective rule for the case where no explicit path is used
-        effective_rule = new_ic_rule if new_ic_rule is not None else "all_metrics_zero"
+        # BFR-03 (v0.47.0): with explicit metrics the carve-out is opt-in.
+        effective_rule = new_ic_rule if new_ic_rule is not None else "none"
         if effective_rule not in ("all_metrics_zero", "primary_metric_zero",
                                   "none"):
             raise ValueError(
@@ -871,7 +975,8 @@ class QuotaCascader:
                 f"got '{on_zero_metric}'.")
         if on_zero_metric == "fallback" and not (
                 metric_fallback
-                and all(isinstance(c, str) for c in metric_fallback)):
+                and all(isinstance(c, (str, MetricSpec, list, tuple))
+                        for c in metric_fallback)):
             raise ValueError(
                 "on_zero_metric='fallback' needs metric_fallback=[...] — "
                 "column names tried in order, optionally ending in "
@@ -984,22 +1089,42 @@ class QuotaCascader:
                     f"— every child is 0 for the active slate. Use "
                     f"on_zero_metric='equal' (even split) or 'fallback' "
                     f"with metric_fallback=[...] to proceed.")
-            shares, used = None, "equal"
+            shares, used, tier = None, "equal", None
             if on_zero_metric == "fallback":
-                for col in metric_fallback:
-                    if col == "equal":
+                for t_i, col in enumerate(metric_fallback, start=1):
+                    if isinstance(col, str) and col == "equal":
+                        tier = t_i
                         break
-                    spec = MetricSpec(col, direction="proportional",
-                                      weight=1.0, columns=[col])
-                    got = self._compute_composite_shares(children, [spec])
+                    if isinstance(col, MetricSpec):       # BFR-12
+                        slate, label = [col], col.name
+                    elif isinstance(col, (list, tuple)):
+                        slate = list(col)
+                        label = "+".join(m.name for m in slate)
+                    else:
+                        slate = [MetricSpec(col, direction="proportional",
+                                            weight=1.0, columns=[col])]
+                        label = col
+                    got = self._compute_composite_shares(children, slate)
                     if got:
-                        shares, used = got, col
+                        shares, used, tier = got, label, t_i
                         break
             if shares is None:
                 shares = {c: 1.0 / len(children) for c in children}
+                if tier is None:
+                    tier = (len(metric_fallback) + 1
+                            if on_zero_metric == "fallback" else 1)
             if track:
                 self.zero_metric_events.append(
-                    {"parent": parent, "fallback_used": used})
+                    {"parent": parent, "fallback_used": used,
+                     "tier": tier})
+                for c in children:
+                    self.share_provenance[c] = {
+                        "weight_tier": tier, "weight_source": used,
+                        "weight_value": shares[c]}
+                    if used == "equal":
+                        self.allocation_reasons[c] = "equal_fallback"
+                    else:
+                        self.allocation_reasons[c] = "metric_fallback"
             return shares
 
         def child_weights(children: List[str], _parent=None,
@@ -1012,6 +1137,12 @@ class QuotaCascader:
             if use_metrics:
                 shares = self._compute_composite_shares(children, metrics)
                 if shares:
+                    if _track:
+                        for c in children:
+                            self.share_provenance[c] = {
+                                "weight_tier": 0,
+                                "weight_source": "primary",
+                                "weight_value": shares[c]}
                     return shares
                 return _zero_metric_split(children, _parent, _track)
 
@@ -1065,6 +1196,8 @@ class QuotaCascader:
                 self.overpinned_nodes = {}
                 self.zero_metric_events = []       # issue #66
                 self.carveout_nodes = set()        # issue #66
+                self.allocation_reasons = {}       # BFR-03
+                self.share_provenance = {}         # BFR-12
 
             # The root is NEVER gated to $0 — a fully-gated tree is handled
             # per gate_fallback below, not by silently dropping the target.
@@ -1159,13 +1292,25 @@ class QuotaCascader:
                         value = raw if hedged_run else raw / child_factor
                     quotas[c] = value
                     pin_total += value
+                    if track_diagnostics:
+                        self.allocation_reasons[c] = "override"
 
                 pool_left = target_to_distribute - pin_total
                 if pool_left < -0.005:
                     # Pins exceed the parent's pool: conservation is
                     # impossible. Never emit negative sibling quotas —
                     # report the excess loudly instead (issue #28).
-                    if track_diagnostics:
+                    if track_diagnostics and not pinned:
+                        # Nothing was pinned: the pool itself is
+                        # negative. Never blame overrides (BFR-01/28).
+                        warnings.warn(
+                            f"The pool under '{node}' is negative "
+                            f"({target_to_distribute:,.2f}); children "
+                            f"receive $0 and will not sum to the parent. "
+                            f"Cascade negative amounts with "
+                            f"sign_policy='signed'.",
+                            NegativeTargetWarning, stacklevel=3)
+                    elif track_diagnostics:
                         self.overpinned += -pool_left
                         self.overpinned_nodes[node] = -pool_left
                         warnings.warn(
@@ -1176,7 +1321,7 @@ class QuotaCascader:
                             f"$0 (never negative quotas); children will sum "
                             f"ABOVE the parent. See cascader.overpinned_nodes "
                             f"/ gating_report().",
-                            UserWarning,
+                            IdentityBreakWarning,
                             stacklevel=3,
                         )
                     pool_left = 0.0
@@ -1196,6 +1341,43 @@ class QuotaCascader:
                         )
                     continue
 
+                # ---- Pool-scope carve-out (BFR-03) ------------------------
+                # Each brand-new leaf's equal share is measured against
+                # the WHOLE pool, so it bubbles up as a fixed part of
+                # every ancestor: child = fixed + metric share of the
+                # rest. Identical leaf amounts for any hierarchy shape.
+                if pool_carve and any(pool_carve.get(c, 0.0) > 0
+                                      for c in unpinned):
+                    f_ = child_factor if hedged_run else 1.0
+                    fx = {c: pool_carve.get(c, 0.0) * f_ for c in unpinned}
+                    tot_fx = sum(fx.values())
+                    if tot_fx > pool_left and tot_fx > 0:
+                        sc_ = pool_left / tot_fx
+                        fx = {c: v * sc_ for c, v in fx.items()}
+                        tot_fx = pool_left
+                    remaining = pool_left - tot_fx
+                    exp_ = [c for c in unpinned if pool_exp.get(c, 0) > 0]
+                    if exp_:
+                        weights = child_weights(exp_, node,
+                                                track_diagnostics)
+                        for c in unpinned:
+                            quotas[c] = fx[c] + remaining * weights.get(c, 0.0)
+                    elif tot_fx > 0:
+                        for c in unpinned:
+                            quotas[c] = pool_left * fx[c] / tot_fx
+                    else:
+                        weights = child_weights(unpinned, node,
+                                                track_diagnostics)
+                        for c in unpinned:
+                            quotas[c] = pool_left * weights[c]
+                    if track_diagnostics:
+                        for c in unpinned:
+                            if c in pool_new:
+                                self.carveout_nodes.add(c)
+                                self.allocation_reasons[c] = \
+                                    "new_ic_carve_out"
+                    continue
+
                 # Leaf-level semantics (brand-new carve-out) apply when all
                 # UNPINNED children are ICs.
                 at_leaf_level = all(self.graph.out_degree(c) == 0
@@ -1207,6 +1389,8 @@ class QuotaCascader:
 
                     if new_ics and track_diagnostics:
                         self.carveout_nodes.update(new_ics)
+                        for ic in new_ics:
+                            self.allocation_reasons[ic] = "new_ic_carve_out"
                     if new_ics:
                         # Equal share for brand-new ICs — historically a
                         # share of the TOTAL pool (len(children) incl.
@@ -1241,9 +1425,63 @@ class QuotaCascader:
 
             return quotas
 
+        # ---- Pool-scope carve-out precompute (BFR-03) ----------------
+        scope_ = new_ic_scope or ("pool" if use_metrics else "siblings")
+        pool_carve: Dict[str, float] = {}
+        pool_exp: Dict[str, int] = {}
+        pool_new: set = set()
+        carve_possible = use_metrics and (
+            explicit_path_used or effective_rule != "none")
+        if scope_ == "pool" and carve_possible and macro_target > 0:
+            under_pin: set = set()
+            for o in new_ic_overrides:
+                if o in self.graph:
+                    under_pin.add(o)
+                    under_pin |= nx.descendants(self.graph, o)
+            tree_l = [root_node] + list(nx.descendants(self.graph, root_node))
+            tree = set(tree_l)
+            elig = [n for n in tree_l if self.graph.out_degree(n) == 0
+                    and n not in self.gated_nodes and n not in under_pin]
+            pool_new = {n for n in elig if is_new_ic(n)}
+            if pool_new:
+                share_ = float(macro_target) / len(elig)
+                order_ = list(nx.topological_sort(self.graph))
+                for n in reversed(order_):
+                    if n not in tree:
+                        continue
+                    if self.graph.out_degree(n) == 0:
+                        pool_carve[n] = share_ if n in pool_new else 0.0
+                        pool_exp[n] = int(n in elig and n not in pool_new)
+                    else:
+                        ch_ = list(self.graph.successors(n))
+                        pool_carve[n] = sum(pool_carve.get(c, 0.0)
+                                            for c in ch_)
+                        pool_exp[n] = sum(pool_exp.get(c, 0) for c in ch_)
+                if not any(v for v in pool_exp.values()):
+                    # nobody is experienced: everything is carve-out
+                    pass
+
         # Primary (hedged) pass — diagnostics reflect this pass.
         quotas = run_cascade(hedge_multiplier, track_diagnostics=True,
                              hedged_run=True)
+
+        # BFR-03: zero-metric money is never silent.
+        if use_metrics:
+            zm = [n for n, r in self.allocation_reasons.items()
+                  if r in ("new_ic_carve_out", "equal_fallback")
+                  and self.graph.out_degree(n) == 0
+                  and abs(quotas.get(n, 0.0)) > 0]
+            if zm:
+                amt = sum(quotas[n] for n in zm)
+                kinds = sorted({self.allocation_reasons[n] for n in zm})
+                warnings.warn(
+                    f"{len(zm)} zero-metric leaf/leaves under "
+                    f"'{root_node}' received {amt:,.2f} "
+                    f"({', '.join(kinds)}). Zero strength is usually a "
+                    f"real signal — confirm this is policy. See the "
+                    f"allocation_reason column; new_ic_rule='none' / "
+                    f"on_zero_metric='error' turn it off.",
+                    ZeroMetricAllocationWarning, stacklevel=2)
 
         # Base (un-hedged) pass, computed in the SAME call so
         # hedged = base + hedge buffer decomposes without a second

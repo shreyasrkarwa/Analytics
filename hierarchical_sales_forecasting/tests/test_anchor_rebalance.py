@@ -23,6 +23,7 @@ from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, enforce_identities,
     reconcile,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -48,7 +49,7 @@ def _concentrated():
     T aggregate == 1.2M — deliberate per-combo concentration."""
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, _ = apply_pins(
+        e, _ = apply_pins_allow(
             _quotas(),
             [Pin('r1', 500_000.0, scope={'fiscal_quarter': 1}),
              Pin('r2', 300_000.0, scope={'fiscal_quarter': 1}),
@@ -122,7 +123,7 @@ def test_anchor_leaves():
     q = _quotas()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, _ = apply_pins(q, [Pin('r1', 800_000.0),
+        e, _ = apply_pins_allow(q, [Pin('r1', 800_000.0),
                               Pin('r2', 700_000.0)],
                           on_overshoot='allow')   # 1.5M vs T's 1.2M
     with warnings.catch_warnings():
@@ -155,7 +156,7 @@ def test_rebalance_fallback_factors():
     q = _quotas()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, _ = apply_pins(q, [Pin('r1', 900_000.0),
+        e, _ = apply_pins_allow(q, [Pin('r1', 900_000.0),
                               Pin('r2', 900_000.0)],
                           on_overshoot='allow')   # 1.8M vs 1.2M: off
     with warnings.catch_warnings(record=True) as w:

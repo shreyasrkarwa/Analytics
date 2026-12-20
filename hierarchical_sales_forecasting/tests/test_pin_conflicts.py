@@ -28,6 +28,7 @@ sys.path.insert(0, '.')
 from b2b_revenue_forecasting import (
     cascade_many, MetricSpec, Pin, apply_pins, reconcile,
 )
+from _legacy import apply_pins_allow   # v0.47: 'allow' frames as fixtures
 
 SEPARATOR = "=" * 90
 KW = [MetricSpec('kw', direction='proportional', weight=1.0,
@@ -92,7 +93,7 @@ def test_allow_honest_report():
     q = _quotas()
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e, rep = apply_pins(q, OVERLAP, on_conflict='allow')
+        e, rep = apply_pins_allow(q, OVERLAP, on_conflict='allow')
     assert abs(e[e.node_id == 'r1']['base_quota'].sum()
                - 750_000.0) < 0.5
     r0 = rep.iloc[0]
@@ -103,7 +104,7 @@ def test_allow_honest_report():
     # case 3 shape: total + scoped zero, listed total-first
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
-        e3, rep3 = apply_pins(
+        e3, rep3 = apply_pins_allow(
             q, [Pin('r1', 900_000.0),
                 Pin('r1', 0.0, scope={'st': 'Mig'})],
             on_conflict='allow')
@@ -200,7 +201,7 @@ def test_cross_node_not_conflict():
     # conflict error; #55/#39 machinery is the (already loud) surface
     with warnings.catch_warnings(record=True) as w:
         warnings.simplefilter('always')
-        e2, _ = apply_pins(q, [Pin('T', 901_550.0, scope={'st': 'Exp'}),
+        e2, _ = apply_pins_allow(q, [Pin('T', 901_550.0, scope={'st': 'Exp'}),
                                Pin('r1', 400_000.0, scope={'st': 'Exp'}),
                                Pin('r2', 330_000.0, scope={'st': 'Exp'}),
                                Pin('r3', 261_705.0, scope={'st': 'Exp'})])
@@ -210,13 +211,13 @@ def test_cross_node_not_conflict():
     # remainder recipe (#42): sibling pins, disjoint -> silent
     with warnings.catch_warnings(record=True) as w2:
         warnings.simplefilter('always')
-        er, _ = apply_pins(q, [Pin('r1', 500_000.0),
+        er, _ = apply_pins_allow(q, [Pin('r1', 500_000.0),
                                Pin('r2', 300_000.0)])
     assert not [x for x in w2 if 'conflict' in str(x.message)]
     # warn mode: one warning, proceeds
     with warnings.catch_warnings(record=True) as w3:
         warnings.simplefilter('always')
-        ew, _ = apply_pins(q, OVERLAP, on_conflict='warn')
+        ew, _ = apply_pins_allow(q, OVERLAP, on_conflict='warn')
     hits = [x for x in w3 if 'overlapping pins' in str(x.message)]
     assert len(hits) == 1
     assert abs(ew[ew.node_id == 'r1']['base_quota'].sum()

@@ -54,7 +54,12 @@ def test_conservation_receipts():
         q, _ = cascade_many(hdf, targets, group_keys=['region'],
                             target_col='tgt',
                             taxonomy=['region', 'team', 'rep'],
-                            metrics=M, hedge_multiplier=1.1)
+                            metrics=M, hedge_multiplier=1.1,
+                            # v0.47.0 (BFR-03): the carve-out is opt-in
+                            # and pool-scoped by default; this receipt
+                            # pins the pre-0.47 sibling-scoped rule.
+                            new_ic_rule='all_metrics_zero',
+                            new_ic_scope='siblings')
     ix = q.set_index(['node_id', 'product'])
     assert all(abs(ix.loc[(f'r{i+1}', 'P2'), 'base_quota'] - 250_000.0)
                < 0.5 for i in range(4))
@@ -89,7 +94,7 @@ def test_carveout_off_switch():
         q0, _ = cascade_many(hdf, t, group_keys=['region'],
                              target_col='tgt',
                              taxonomy=['region', 'team', 'rep'],
-                             metrics=OnPrem)
+                             metrics=OnPrem, new_ic_rule='all_metrics_zero')
         q1, _ = cascade_many(hdf, t, group_keys=['region'],
                              target_col='tgt',
                              taxonomy=['region', 'team', 'rep'],

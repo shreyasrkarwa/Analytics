@@ -14,7 +14,12 @@ row's own ratio — the issue #21 contract).
 import warnings
 from typing import Any, Dict, List, Optional, Tuple, Union
 
+import numpy as np
 import pandas as pd
+
+from b2b_revenue_forecasting.errors import (
+    IdentityBreakWarning, ZeroBaselineWarning,
+)
 
 # Columns that are structure/values, not cascade-identifying keys.
 _STRUCTURAL_COLS = {
@@ -24,7 +29,7 @@ _STRUCTURAL_COLS = {
     "original_id", "routed", "reason", "is_pinned", "pin_type",
 }
 
-_PIN_BASES = ("base", "cascaded")
+_PIN_BASES = ("base", "cascaded", "uplifted")
 _ON_MISSING = ("error", "skip", "warn")
 _ON_CONFLICT = ("error", "warn", "allow", "narrower_wins")
 _REASON_RANK = {"no_siblings": 1, "all_blocked": 2,
@@ -61,25 +66,133 @@ class Pin:
 
     def __init__(self, node: str, total: float, basis: str = "base",
                  scope: Optional[Dict[str, Any]] = None,
-                 exclude: Optional[List[str]] = None):
+                 exclude: Optional[List[str]] = None, *,
+                 ref: Optional[str] = None,
+                 meta: Optional[Dict[str, Any]] = None,
+                 tolerance: float = 0.0,
+                 allow_negative: bool = False,
+                 null: str = "exact",
+                 coerce: Optional[Dict[str, Any]] = None,
+                 on_empty: str = "error",
+                 base_version: Optional[str] = None,
+                 status: str = "approved"):
         if not node or not isinstance(node, str):
             raise ValueError(f"Pin.node must be a node id string, "
                              f"got {node!r}.")
-        if not isinstance(total, (int, float)) or total < 0:
+        if isinstance(total, bool) or not isinstance(
+                total, (int, float, np.integer, np.floating)):
             raise ValueError(f"Pin.total must be a non-negative number, "
                              f"got {total!r}.")
+        if total < 0 and not allow_negative:
+            raise ValueError(f"Pin.total must be a non-negative number, "
+                             f"got {total!r}. Signed plans (frames "
+                             f"cascaded with sign_policy='signed') take "
+                             f"Pin(..., allow_negative=True).")
         if basis not in _PIN_BASES:
             raise ValueError(f"Pin.basis must be one of {_PIN_BASES}, "
                              f"got '{basis}'.")
+        if null not in ("exact", "wildcard"):
+            raise ValueError("Pin.null must be 'exact' or 'wildcard', "
+                             f"got '{null}'.")
+        if on_empty not in ("error", "skip"):
+            raise ValueError("Pin.on_empty must be 'error' or 'skip', "
+                             f"got '{on_empty}'.")
+        if status not in ("approved", "withdrawn"):
+            raise ValueError("Pin.status must be 'approved' or "
+                             f"'withdrawn', got '{status}'.")
+        if tolerance < 0:
+            raise ValueError("Pin.tolerance must be >= 0.")
         self.node = node
         self.total = float(total)
         self.basis = basis
         self.scope = dict(scope or {})
         self.exclude = list(exclude or [])
+        # v0.47.0 — identity / audit / matching (BFR-09/18/22)
+        self.ref = ref
+        self.meta = dict(meta or {})
+        self.tolerance = float(tolerance)
+        self.allow_negative = bool(allow_negative)
+        self.null = null
+        self.coerce = dict(coerce or {})
+        self.on_empty = on_empty
+        self.base_version = base_version
+        self.status = status
+
+    def replace(self, **changes) -> "Pin":
+        """A copy of this pin with some fields changed."""
+        kw = dict(node=self.node, total=self.total, basis=self.basis,
+                  scope=dict(self.scope), exclude=list(self.exclude),
+                  ref=self.ref, meta=dict(self.meta),
+                  tolerance=self.tolerance,
+                  allow_negative=self.allow_negative, null=self.null,
+                  coerce=dict(self.coerce), on_empty=self.on_empty,
+                  base_version=self.base_version, status=self.status)
+        kw.update(changes)
+        node, total = kw.pop("node"), kw.pop("total")
+        if total < 0:
+            kw["allow_negative"] = True
+        return Pin(node, total, **kw)
 
     def __repr__(self):  # pragma: no cover — debugging nicety
         return (f"Pin(node={self.node!r}, total={self.total:,.2f}, "
-                f"basis={self.basis!r})")
+                f"basis={self.basis!r}"
+                + (f", ref={self.ref!r}" if self.ref else "") + ")")
+
+
+def _canon(v: Any) -> Any:
+    """Canonical form for type-tolerant scope matching (BFR-22):
+    "3", 3 and 3.0 are the same key; "Q3" stays a string."""
+    if v is None:
+        return None
+    if isinstance(v, (bool, np.bool_)):
+        return str(bool(v))
+    if isinstance(v, (int, np.integer)):
+        return str(int(v))
+    if isinstance(v, (float, np.floating)):
+        if v != v:
+            return None
+        return str(int(v)) if float(v).is_integer() else repr(float(v))
+    t = str(v).strip()
+    try:
+        f = float(t)
+        if f == f and abs(f) != float("inf"):
+            return str(int(f)) if f.is_integer() else repr(f)
+    except ValueError:
+        pass
+    return t
+
+
+def _scope_eq(series: pd.Series, val: Any) -> pd.Series:
+    """One scope filter as a row mask (BFR-22).
+
+    * a collection matches any of its members;
+    * None / NaN matches NULL cells exactly (never "everything");
+    * otherwise equality that tolerates spreadsheet typing: "3" == 3,
+      "2030" == 2030.
+    """
+    if isinstance(val, (list, tuple, set, frozenset)):
+        m = pd.Series(False, index=series.index)
+        for v in val:
+            m |= _scope_eq(series, v)
+        return m
+    if val is None or (isinstance(val, (float, np.floating)) and val != val):
+        return series.isna()
+    exact = (series == val)
+    exact = exact.fillna(False) if hasattr(exact, "fillna") else exact
+    num_col = pd.api.types.is_numeric_dtype(series)
+    num_val = isinstance(val, (int, float, np.integer, np.floating)) \
+        and not isinstance(val, (bool, np.bool_))
+    if num_col and num_val:
+        return exact.astype(bool)
+    cv = _canon(val)
+    if isinstance(val, str) and cv == val and not num_col:
+        return exact.astype(bool)      # a plain label: equality is exact
+    if num_col:
+        try:
+            return (series == float(cv)).fillna(False).astype(bool)
+        except (TypeError, ValueError):
+            return exact.astype(bool)
+    return (exact.astype(bool) | (series.map(_canon) == cv))
 
 
 def _row_ratios(df, key_of, child_ix, hedge=None):
@@ -246,10 +359,10 @@ def _warn_derived_used(derived_used: Dict[Any, str], df, caller: str):
         f"{caller}: zero-baseline row(s) received money — base/cascaded "
         f"derived via inferred hedge ratio: {bits}. Pass hedge= to "
         f"apply_pins to make the ratio authoritative.",
-        UserWarning, stacklevel=3)
+        ZeroBaselineWarning, stacklevel=3)
 
 
-def apply_pins(
+def _apply_pins_legacy(
     quotas_long: pd.DataFrame,
     pins: List[Pin],
     freeze_nodes: Optional[List[str]] = None,
@@ -472,7 +585,7 @@ def apply_pins(
                                   caller="apply_pins")
         sub = quotas_long[quotas_long["node_id"].isin(expanded)]
         sub.attrs = dict(quotas_long.attrs)
-        edited, report = apply_pins(
+        edited, report = _apply_pins_legacy(
             sub, pins, freeze_nodes=freeze_nodes, row_keys=row_keys,
             on_missing=on_missing, on_overshoot=on_overshoot,
             hedge=hedge, on_conflict=on_conflict)
@@ -659,7 +772,7 @@ def apply_pins(
         else:
             sel = df.iloc[pos]
             for col, val in pin.scope.items():
-                sel = sel[sel[col] == val]
+                sel = sel[_scope_eq(sel[col], val)]
         if not len(sel):
             if on_missing == "error":
                 raise ValueError(
@@ -1080,7 +1193,7 @@ def apply_pins(
                              else "cascaded_quota")
                 mask = df["node_id"] == pin.node
                 for col, val in pin.scope.items():
-                    mask &= df[col] == val
+                    mask &= _scope_eq(df[col], val)
                 achieved = float(df.loc[mask, basis_col].sum())
                 if abs(achieved
                        - report_df.at[i_, "achieved_total"]) > 0.05:
@@ -1093,7 +1206,7 @@ def apply_pins(
                 f"{len(overshoot_records)} parent-child identit(ies) — "
                 f"see edited.attrs['overshoot_report'], or rerun with "
                 f"on_overshoot='scale_pins' / use enforce_identities().",
-                UserWarning, stacklevel=2)
+                IdentityBreakWarning, stacklevel=2)
     df.attrs["overshoot_report"] = overshoot_records
     return df, report_df
 
@@ -1106,7 +1219,7 @@ def _scope_mask(df: pd.DataFrame,
     for col, val in (scope or {}).items():
         if col not in df.columns:
             raise ValueError(f"scope column '{col}' not in quotas_long.")
-        mask &= df[col] == val
+        mask &= _scope_eq(df[col], val)
     return mask
 
 
@@ -1123,7 +1236,7 @@ def _run_pins_quietly(df: pd.DataFrame, pins: List[Pin],
     """
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        edited, _ = apply_pins(df, pins, freeze_nodes=freeze_nodes,
+        edited, _ = _apply_pins_legacy(df, pins, freeze_nodes=freeze_nodes,
                                row_keys=row_keys)
     for w in caught:
         if "could not be absorbed" not in str(w.message):
@@ -1898,7 +2011,7 @@ def fit_constraints(
             if isinstance(val, (list, tuple, set, frozenset)):
                 m &= n_rows[col].isin(list(val))
             else:
-                m &= n_rows[col] == val
+                m &= _scope_eq(n_rows[col], val)
         if not m.any():
             raise ValueError(
                 f"fit_constraints: constraint {ci} "
@@ -1958,7 +2071,7 @@ def fit_constraints(
                           "before": round(float(
                               df.at[idx, "base_quota"]), 2),
                           "fitted": round(float(x.at[idx]), 2)})
-    edited, _ = apply_pins(df, pins, freeze_nodes=freeze_nodes,
+    edited, _ = _apply_pins_legacy(df, pins, freeze_nodes=freeze_nodes,
                            row_keys=row_keys)
 
     # verify from the edited frame — achieved is read, not assumed
@@ -2082,7 +2195,7 @@ def transfer(
         if isinstance(val, (list, tuple, set, frozenset)):
             s_rows = s_rows[s_rows[col].isin(list(val))]
         else:
-            s_rows = s_rows[s_rows[col] == val]
+            s_rows = s_rows[_scope_eq(s_rows[col], val)]
     if not len(s_rows):
         raise ValueError(f"transfer: scope {scope} matches no rows of "
                          f"'{src}'.")
@@ -2216,7 +2329,7 @@ def transfer(
     return df, report
 
 
-def validate_pins(
+def _validate_pins_parent(
     quotas_long: pd.DataFrame,
     pins: List[Pin],
     targets: Optional[pd.DataFrame] = None,
@@ -2294,7 +2407,7 @@ def validate_pins(
             continue
         sel = df.iloc[pos]
         for col, val in pin.scope.items():
-            sel = sel[sel[col] == val]
+            sel = sel[_scope_eq(sel[col], val)]
         if not len(sel):
             continue
         basis_col = ("base_quota" if pin.basis == "base"
@@ -2782,3 +2895,25 @@ def resplit_by_metric(
                            - report["new_base"]).abs() <= 0.05
     _warn_derived_used(derived_used, df, "resplit_by_metric")
     return df, report
+
+
+# ----------------------------------------------------------------------
+# v0.47.0 public surface. The safe-default wrapper, the joint absorption
+# engine, Lock, the ledger and the signed mirror live in pin_api; the
+# names are re-exported here so `from ...pins import apply_pins` keeps
+# working. (Imported last: pin_api needs the definitions above.)
+# ----------------------------------------------------------------------
+from b2b_revenue_forecasting.pin_api import (  # noqa: E402
+    apply_pins, Lock, ledger, carry_forward, signed_frame_op,
+)
+
+from b2b_revenue_forecasting.pin_api import exact_units, validate_pins  # noqa: E402,E501
+
+redistribute = signed_frame_op(exact_units(redistribute))
+concentrate = signed_frame_op(exact_units(concentrate))
+reallocate = signed_frame_op(exact_units(reallocate))
+resplit_by_metric = signed_frame_op(exact_units(resplit_by_metric))
+transfer = signed_frame_op(exact_units(transfer),
+                           amount_args=("amount", "to_total"))
+enforce_identities = exact_units(enforce_identities)
+fit_constraints = exact_units(fit_constraints)
